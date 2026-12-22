@@ -2,10 +2,7 @@
 """
 项目全局系统配置
 """
-GEMINI_API_KEY = 'AIzaSyDYI3pY_ZPmuZEhOBAqzkiXlpuy9I2zV6U'
-GEMINI_API_KEY ='AIzaSyDyPk51O43khIBFUzZqWeKq8avmnzBNRVo'
-#export GEMINI_API_KEY='AIzaSyDYI3pY_ZPmuZEhOBAqzkiXlpuy9I2zV6U'
-#export GEMINI_API_KEY='AIzaSyDyPk51O43khIBFUzZqWeKq8avmnzBNRVo'
+
 
 # Say-Do-Gap-Project/config/settings.py
 import os
