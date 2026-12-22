@@ -1,377 +1,421 @@
-import pandas as pd
+import os
 import numpy as np
-from typing import List, Dict, Any
+import pandas as pd
+# from filter import merge_and_clean_holdings
+from left_branch.filter import merge_and_clean_holdings
 
 class FundIndustryAnalyzer:
-    """
-    全市场解耦矩阵化——基金全仓行业持仓分析类
-    自动打破 P0207/P0208/P0209 隔离，实现境内外互补拼图资产的真正全仓矩阵聚合。
-    """
-    def __init__(self, df: pd.DataFrame):
-        """
-        全量加载并执行强类型清洗
-        """
-        temp_df = df.copy()
-        
-        # 1. 强转类型，防止前导零丢失与空格干扰
-        temp_df["MasterFundCode"] = temp_df["MasterFundCode"].astype(str).str.zfill(6)
-        temp_df["EndDate"] = temp_df["EndDate"].astype(str).str.strip()
-        
-        # 2. 核心清洗：彻底剔除所有系统自带的“合计”行（因为我们要跨系统自己算真正的全仓合计）
-        self.clean_df = temp_df[temp_df["IndustryName"] != "合计"].copy()
-        
-        # 3. 数值类型矩阵化对齐
-        self.clean_df["FairValue"] = pd.to_numeric(self.clean_df["FairValue"], errors='coerce').fillna(0.0)
-        self.clean_df["FairValueToNAV"] = pd.to_numeric(self.clean_df["FairValueToNAV"], errors='coerce').fillna(0.0)
+  """全市场解耦矩阵化——基金全仓行业持仓分析类 (v2.0 面板对齐版)
 
-    def calc_all_metrics_vectorized(self) -> pd.DataFrame:
-        """
-        打破系统分类边界的【全仓纯矩阵向量化计算】
-        """
-        df = self.clean_df.copy()
-        if df.empty:
-            return pd.DataFrame()
+  1. 支持直接传入内存中的 DataFrame，或调用 from_raw_folder() 直接联动 filter.py
+  无缝加载。
+  2. 修复 12-31 年报(6)与四季报(4)同优先级导致的重复累加隐患（全周期统一优先级：年报 > 半年报 > 季报）。
+  3. 新增 export_do_3d_panel()，直接输出主键为 [MasterFundCode, EndDate, Industry] 的标准 Do 端 3D 面板，
+     并自动挂载基金层控制变量（HHI、总股仓占比、行业总换手率）及主动净调仓（Active_Weight_Change）接口。
+  """
 
-        group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
+  # 全周期报告优先级：6(年报) > 5(半年报) > 1,2,3,4(季报)
+  REPORT_PRIORITY_MAP = {6: 4, 5: 3, 4: 2, 2: 2, 1: 1, 3: 1}
 
-        # 1. 计算全仓 HHI 分散度指数
-        df["Total_Stock_Value"] = df.groupby(group_keys)["FairValue"].transform("sum")
-        df["Stock_Weight"] = np.where(df["Total_Stock_Value"] > 0, df["FairValue"] / df["Total_Stock_Value"], 0.0)
-        df["Weight_Sq"] = df["Stock_Weight"] ** 2
-        hhi_df = df.groupby(group_keys)["Weight_Sq"].sum().reset_index(name="HHI分散度指数")
+  def __init__(self, df: pd.DataFrame):
+    """全量加载并执行强类型清洗"""
+    if df is None or df.empty:
+      self.clean_df = pd.DataFrame()
+      return
 
-        # 2. 计算行业集中度与真实总股仓
-        df["Rank"] = df.groupby(group_keys)["FairValueToNAV"].rank(method="first", ascending=False)
-        
-        df["Value_Top3"] = np.where(df["Rank"] <= 3, df["FairValueToNAV"], 0.0)
-        df["Value_Top5"] = np.where(df["Rank"] <= 5, df["FairValueToNAV"], 0.0)
-        
-        conc_df = df.groupby(group_keys).agg(
+    temp_df = df.copy()
+    temp_df["MasterFundCode"] = (
+        temp_df["MasterFundCode"].astype(str).str.strip().str.zfill(6)
+    )
+    temp_df["EndDate"] = temp_df["EndDate"].astype(str).str.strip()
+    temp_df["ReportTypeID"] = pd.to_numeric(
+        temp_df["ReportTypeID"], errors="coerce"
+    ).astype("Int64")
+
+    # 彻底剔除系统自带的“合计”行
+    self.clean_df = temp_df[temp_df["IndustryName"] != "合计"].copy()
+
+    # 数值类型强转
+    self.clean_df["FairValue"] = pd.to_numeric(
+        self.clean_df["FairValue"], errors="coerce"
+    ).fillna(0.0)
+    self.clean_df["FairValueToNAV"] = pd.to_numeric(
+        self.clean_df["FairValueToNAV"], errors="coerce"
+    ).fillna(0.0)
+
+  @classmethod
+  def from_raw_folder(
+      cls,
+      input_folder: str = "data/raw/quantitative_market/按行业分类的股票投资组合文件154250256",
+      output_folder: str = "data/processed",
+      output_filename: str = "clean_all_fund_holdings.csv",
+      target_funds: list | None = None,
+      min_end_date: str = "2024-01-01",
+  ) -> "FundIndustryAnalyzer":
+    """类工厂方法：直接调用 filter.py 的 merge_and_clean_holdings 合并原始分卷并初始化分析器（免去二次读盘）"""
+    merged_df = merge_and_clean_holdings(
+        input_folder=input_folder,
+        output_folder=output_folder,
+        output_filename=output_filename,
+        target_funds=target_funds,
+        min_end_date=min_end_date,
+    )
+    return cls(merged_df)
+
+  def _deduplicate_by_report_priority(self, df: pd.DataFrame) -> pd.DataFrame:
+    """内部核心去重：同一基金在同一截止日若同时存在季报与半年报/年报，按优先级保留全仓明细"""
+    res = df.copy()
+    res["Type_Priority"] = (
+        res["ReportTypeID"].map(self.REPORT_PRIORITY_MAP).fillna(0)
+    )
+    res["Max_Priority"] = res.groupby(["MasterFundCode", "EndDate"])[
+        "Type_Priority"
+    ].transform("max")
+    res = res[res["Type_Priority"] == res["Max_Priority"]].copy()
+
+    # 同一基金-截止日-行业若仍有跨系统(如境内外)拆分行，向量化聚合其市值与占净值比
+    agg_cols = {
+        "FairValue": "sum",
+        "FairValueToNAV": "sum",
+    }
+    if "IndustryCode" in res.columns:
+      agg_cols["IndustryCode"] = "first"
+
+    res = (
+        res.groupby(
+            ["MasterFundCode", "EndDate", "ReportTypeID", "IndustryName"],
+            as_index=False,
+        )
+        .agg(agg_cols)
+        .sort_values(["MasterFundCode", "EndDate", "IndustryName"])
+        .reset_index(drop=True)
+    )
+    return res
+
+  def calc_all_metrics_vectorized(self) -> pd.DataFrame:
+    """基金层面静态结构指标计算（HHI 分散度、行业集中度、真实总股仓）"""
+    if self.clean_df.empty:
+      return pd.DataFrame()
+
+    df = self._deduplicate_by_report_priority(self.clean_df)
+    group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
+
+    # 1. 全仓 HHI 分散度指数
+    df["Total_Stock_Value"] = df.groupby(group_keys)["FairValue"].transform("sum")
+    df["Stock_Weight"] = np.where(
+        df["Total_Stock_Value"] > 0,
+        df["FairValue"] / df["Total_Stock_Value"],
+        0.0,
+    )
+    df["Weight_Sq"] = df["Stock_Weight"] ** 2
+    hhi_df = df.groupby(group_keys)["Weight_Sq"].sum().reset_index(name="HHI分散度指数")
+
+    # 2. 行业集中度与真实总股仓
+    df["Rank"] = df.groupby(group_keys)["FairValueToNAV"].rank(
+        method="first", ascending=False
+    )
+    df["Value_Top3"] = np.where(df["Rank"] <= 3, df["FairValueToNAV"], 0.0)
+    df["Value_Top5"] = np.where(df["Rank"] <= 5, df["FairValueToNAV"], 0.0)
+
+    conc_df = (
+        df.groupby(group_keys)
+        .agg(
             Top3行业集中度=("Value_Top3", "sum"),
             Top5行业集中度=("Value_Top5", "sum"),
-            真实总股仓NAV占比=("FairValueToNAV", "sum")
-        ).reset_index()
+            真实总股仓NAV占比=("FairValueToNAV", "sum"),
+        )
+        .reset_index()
+    )
 
-        # 3. 提取第一重仓行业
-        top1_df = df[df["Rank"] == 1][group_keys + ["IndustryName", "FairValueToNAV"]].copy()
-        top1_df = top1_df.rename(columns={"IndustryName": "第一重仓行业", "FairValueToNAV": "第一重仓占比"})
-
-        summary_df = top1_df.merge(conc_df, on=group_keys, how="left")
-        summary_df = summary_df.merge(hhi_df, on=group_keys, how="left")
-
-        return summary_df.sort_values(by=group_keys).reset_index(drop=True)
-
-    def calc_industry_turnover_detail(self, top_change_n: int = None) -> pd.DataFrame:
-        """
-        全矩阵向量化计算：独立输出行业调仓环比变动明细大表
-        """
-        df = self.clean_df.copy()
-        if df.empty:
-            return pd.DataFrame()
-
-        df["Type_Priority"] = np.where(df["ReportTypeID"] == 5, 2, np.where(df["ReportTypeID"] == 2, 1, 0))
-        df["Max_Priority"] = df.groupby(["MasterFundCode", "EndDate"])["Type_Priority"].transform("max")
-        df = df[df["Type_Priority"] == df["Max_Priority"]].copy()
-        
-        group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
-
-        timeline = df[group_keys].drop_duplicates().sort_values(by=["MasterFundCode", "EndDate"]).copy()
-        timeline["Time_Seq"] = timeline.groupby("MasterFundCode").cumcount() + 1
-        df = df.merge(timeline[group_keys + ["Time_Seq"]], on=group_keys, how="left")
-
-        df_curr = df[group_keys + ["IndustryCode", "IndustryName", "FairValueToNAV", "Time_Seq"]].copy()
-        df_curr = df_curr.rename(columns={"FairValueToNAV": "Curr_Weight_NAV"})
-        
-        df_prev = df[["MasterFundCode", "IndustryName", "FairValueToNAV", "Time_Seq"]].copy()
-        df_prev["Time_Seq"] = df_prev["Time_Seq"] + 1  
-        df_prev = df_prev.rename(columns={"FairValueToNAV": "Prev_Weight_NAV"})
-
-        df_diff = df_curr.merge(df_prev, on=["MasterFundCode", "IndustryName", "Time_Seq"], how="outer")
-        df_diff = df_diff.sort_values(by=["MasterFundCode", "Time_Seq"])
-        
-        df_diff["MasterFundCode"] = df_diff["MasterFundCode"].ffill().bfill()
-        df_diff["EndDate"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])["EndDate"].transform(lambda x: x.ffill().bfill())
-        df_diff["ReportTypeID"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])["ReportTypeID"].transform(lambda x: x.ffill().bfill())
-        
-        df_diff["Curr_Weight_NAV"] = df_diff["Curr_Weight_NAV"].fillna(0.0)
-        df_diff["Prev_Weight_NAV"] = df_diff["Prev_Weight_NAV"].fillna(0.0)
-        
-        df_diff["Weight_Change_Pct"] = df_diff["Curr_Weight_NAV"] - df_diff["Prev_Weight_NAV"]
-        df_diff["Abs_Change"] = df_diff["Weight_Change_Pct"].abs()
-
-        df_diff["Is_First_Period"] = df_diff.groupby("MasterFundCode")["Time_Seq"].transform("min") == df_diff["Time_Seq"]
-        df_diff = df_diff[~df_diff["Is_First_Period"]].copy()
-
-        df_diff["Change_Rank"] = df_diff.groupby(group_keys)["Abs_Change"].rank(method="first", ascending=False)
-
-        if top_change_n is not None:
-            df_diff = df_diff[df_diff["Change_Rank"] <= top_change_n].copy()
-
-        output_cols = [
-            "MasterFundCode", "EndDate", "ReportTypeID", 
-            "IndustryCode", "IndustryName", 
-            "Prev_Weight_NAV", "Curr_Weight_NAV", "Weight_Change_Pct", "Change_Rank"
-        ]
-        
-        df_diff["ReportTypeID"] = df_diff["ReportTypeID"].astype("Int64")
-        df_diff["Change_Rank"] = df_diff["Change_Rank"].astype("Int64")
-        
-        result_df = df_diff.dropna(subset=["EndDate"])[output_cols].copy()
-        return result_df.sort_values(by=["MasterFundCode", "EndDate", "Change_Rank"]).reset_index(drop=True)
-
-    def calc_master_panel_matrix(self) -> pd.DataFrame:
-        """
-        🌟 升级版全景大宽表（绝对完备与防错版）：
-        完美兼容基金初期（First Period）及各种缺失情形，同时计算：
-        1. 第1-5重仓及集中度、HHI分散度
-        2. Others 长尾调仓净变动（带正负号代数和）
-        3. 现金调仓权重（大类现金资产环比变动额）
-        4. 强力防错：以 base_summary 为主轴，确保所有复合 Key 矩阵在对齐时绝不丢失初始期（如 2025-12-31）
-        """
-        df = self.clean_df.copy()
-        if df.empty:
-            return pd.DataFrame()
-
-        # 1. 报告期优先级清洗（中报优先）
-        df["Type_Priority"] = np.where(df["ReportTypeID"] == 5, 2, np.where(df["ReportTypeID"] == 2, 1, 0))
-        df["Max_Priority"] = df.groupby(["MasterFundCode", "EndDate"])["Type_Priority"].transform("max")
-        df = df[df["Type_Priority"] == df["Max_Priority"]].copy()
-
-        group_keys = ["MasterFundCode", "EndDate"]
-
-        # 2. 计算基础静态指标 (HHI, 真实总股仓, 集中度)
-        df["Total_Stock_Value"] = df.groupby(group_keys + ["ReportTypeID"])["FairValue"].transform("sum")
-        df["Stock_Weight"] = np.where(df["Total_Stock_Value"] > 0, df["FairValue"] / df["Total_Stock_Value"], 0.0)
-        df["Weight_Sq"] = df["Stock_Weight"] ** 2
-        hhi_df = df.groupby(group_keys)["Weight_Sq"].sum().reset_index(name="HHI分散度指数")
-
-        df["Rank"] = df.groupby(group_keys + ["ReportTypeID"])["FairValueToNAV"].rank(method="first", ascending=False)
-        
-        df["Value_Top3"] = np.where(df["Rank"] <= 3, df["FairValueToNAV"], 0.0)
-        df["Value_Top5"] = np.where(df["Rank"] <= 5, df["FairValueToNAV"], 0.0)
-        
-        conc_df = df.groupby(group_keys).agg(
-            Top3行业集中度=("Value_Top3", "sum"),
-            Top5行业集中度=("Value_Top5", "sum"),
-            真实总股仓NAV占比=("FairValueToNAV", "sum")
-        ).reset_index()
-
-        # 3. 提取 Top 1 ~ 5 重仓行业及占比
-        top_n_frames = []
-        for i in range(1, 6):
-            t_df = df[df["Rank"] == i][group_keys + ["IndustryName", "FairValueToNAV"]].copy()
-            t_df = t_df.rename(columns={
-                "IndustryName": f"第{i}重仓行业", 
-                "FairValueToNAV": f"第{i}重仓占比"
-            })
-            t_df = t_df.drop_duplicates(subset=group_keys)
-            top_n_frames.append(t_df)
-
-        base_summary = conc_df.merge(hhi_df, on=group_keys, how="left")
-        for t_df in top_n_frames:
-            base_summary = base_summary.merge(t_df, on=group_keys, how="left")
-
-        # 4. 计算 Others 占比与现金占比
-        top5_cols = [f"第{i}重仓占比" for i in range(1, 6)]
-        for col in top5_cols:
-            if col not in base_summary.columns:
-                base_summary[col] = 0.0
-        
-        top5_sum = base_summary[top5_cols].fillna(0).sum(axis=1)
-        base_summary["Others占比"] = (base_summary["真实总股仓NAV占比"] - top5_sum).clip(lower=0.0)
-        base_summary["现金及其他资产占比"] = (100.0 - base_summary["真实总股仓NAV占比"]).clip(lower=0.0)
-
-        # 5. 提取动态调仓前 5 行业、Others 净变动 及 现金调仓权重（以 base_summary 为基准循环，绝不漏期）
-        df_diff_all = self._get_raw_turnover_diff_df() 
-        turnover_pivoted_records = []
-
-        # 预先计算现金序列的差分
-        cash_series_df = base_summary[group_keys + ["现金及其他资产占比"]].copy()
-        cash_series_df = cash_series_df.sort_values(by=["MasterFundCode", "EndDate"])
-        cash_series_df["Prev_Cash"] = cash_series_df.groupby("MasterFundCode")["现金及其他资产占比"].shift(1)
-        cash_series_df["现金调仓权重"] = (cash_series_df["现金及其他资产占比"] - cash_series_df["Prev_Cash"]).fillna(0.0)
-        cash_dict = cash_series_df.set_index(["MasterFundCode", "EndDate"])["现金调仓权重"].to_dict()
-
-        for _, b_row in base_summary.iterrows():
-            f_code = b_row["MasterFundCode"]
-            e_date = b_row["EndDate"]
-            record = {
-                "MasterFundCode": f_code, 
-                "EndDate": e_date,
-                "others调仓权重": 0.0,
-                "现金调仓权重": round(cash_dict.get((f_code, e_date), 0.0), 4)
+    # 3. 第一重仓行业
+    top1_df = (
+        df[df["Rank"] == 1][group_keys + ["IndustryName", "FairValueToNAV"]]
+        .rename(
+            columns={
+                "IndustryName": "第一重仓行业",
+                "FairValueToNAV": "第一重仓占比",
             }
-            
-            for idx in range(1, 6):
-                record[f"第{idx}调仓行业"] = None
-                record[f"第{idx}调仓占比"] = None
+        )
+        .copy()
+    )
 
-            if not df_diff_all.empty:
-                match_group = df_diff_all[
-                    (df_diff_all["MasterFundCode"] == f_code) & 
-                    (df_diff_all["EndDate"] == e_date)
-                ]
-                if not match_group.empty:
-                    is_first = match_group["Is_First_Period"].any() if "Is_First_Period" in match_group.columns else False
-                    if not is_first:
-                        valid_group = match_group[~match_group["Is_First_Period"]].copy() if "Is_First_Period" in match_group.columns else match_group
-                        sorted_group = valid_group.sort_values(by="Change_Rank")
-                        for idx, (_, row) in enumerate(sorted_group.iterrows(), start=1):
-                            if idx <= 5:
-                                record[f"第{idx}调仓行业"] = row["IndustryName"]
-                                record[f"第{idx}调仓占比"] = row["Weight_Change_Pct"]
-                        
-                        total_net_change = valid_group["Weight_Change_Pct"].sum()
-                        top5_net_change = valid_group[valid_group["Change_Rank"] <= 5]["Weight_Change_Pct"].sum()
-                        record["others调仓权重"] = round(total_net_change - top5_net_change, 4)
+    summary_df = top1_df.merge(conc_df, on=group_keys, how="left").merge(
+        hhi_df, on=group_keys, how="left"
+    )
+    return summary_df.sort_values(by=group_keys).reset_index(drop=True)
 
-            turnover_pivoted_records.append(record)
+  def _get_raw_turnover_diff_df(self) -> pd.DataFrame:
+    """内部核心时序差分引擎：计算相邻报告期的行业持仓环比变动"""
+    if self.clean_df.empty:
+      return pd.DataFrame()
 
-        df_turnover_wide = pd.DataFrame(turnover_pivoted_records)
+    df = self._deduplicate_by_report_priority(self.clean_df)
+    group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
 
-        # 6. 最终大合并：静态特征 + 动态调仓宽表
-        if not df_turnover_wide.empty:
-            final_master_df = base_summary.merge(df_turnover_wide, on=group_keys, how="left")
-        else:
-            final_master_df = base_summary
+    # 构建每只基金的报告期序列号
+    timeline = (
+        df[group_keys]
+        .drop_duplicates()
+        .sort_values(by=["MasterFundCode", "EndDate"])
+        .copy()
+    )
+    timeline["Time_Seq"] = timeline.groupby("MasterFundCode").cumcount() + 1
+    df = df.merge(timeline[group_keys + ["Time_Seq"]], on=group_keys, how="left")
 
-        return final_master_df.sort_values(by=group_keys).reset_index(drop=True)
+    # 当期快照
+    curr_cols = [
+        "MasterFundCode",
+        "EndDate",
+        "ReportTypeID",
+        "IndustryName",
+        "FairValueToNAV",
+        "Time_Seq",
+    ]
+    if "IndustryCode" in df.columns:
+      curr_cols.append("IndustryCode")
+    df_curr = df[curr_cols].rename(
+        columns={"FairValueToNAV": "Curr_Weight_NAV"}
+    )
 
+    # 上期快照平移对齐（外连接确保清仓的行业也能算出负调仓）
+    df_prev = df[
+        ["MasterFundCode", "IndustryName", "FairValueToNAV", "Time_Seq"]
+    ].copy()
+    df_prev["Time_Seq"] = df_prev["Time_Seq"] + 1
+    df_prev = df_prev.rename(columns={"FairValueToNAV": "Prev_Weight_NAV"})
 
-    def _get_raw_turnover_diff_df(self) -> pd.DataFrame:
+    df_diff = df_curr.merge(
+        df_prev, on=["MasterFundCode", "IndustryName", "Time_Seq"], how="outer"
+    )
+    df_diff = df_diff.sort_values(by=["MasterFundCode", "Time_Seq"])
+
+    # 补全因清仓行业产生的外连接缺失元数据
+    df_diff["EndDate"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])[
+        "EndDate"
+    ].transform(lambda x: x.ffill().bfill())
+    df_diff["ReportTypeID"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])[
+        "ReportTypeID"
+    ].transform(lambda x: x.ffill().bfill())
+    if "IndustryCode" in df_diff.columns:
+      df_diff["IndustryCode"] = df_diff.groupby("IndustryName")[
+          "IndustryCode"
+      ].transform(lambda x: x.ffill().bfill())
+
+    df_diff["Curr_Weight_NAV"] = df_diff["Curr_Weight_NAV"].fillna(0.0)
+    df_diff["Prev_Weight_NAV"] = df_diff["Prev_Weight_NAV"].fillna(0.0)
+
+    # 名义权重变动（百分比点）
+    df_diff["Weight_Change_Pct"] = (
+        df_diff["Curr_Weight_NAV"] - df_diff["Prev_Weight_NAV"]
+    )
+    df_diff["Abs_Change"] = df_diff["Weight_Change_Pct"].abs()
+
+    # 标记首期（首期无上期对比，不计入调仓变动）
+    df_diff["Is_First_Period"] = (
+        df_diff.groupby("MasterFundCode")["Time_Seq"].transform("min")
+        == df_diff["Time_Seq"]
+    )
+
+    non_first_mask = ~df_diff["Is_First_Period"]
+    if non_first_mask.any():
+      df_diff.loc[non_first_mask, "Change_Rank"] = (
+          df_diff[non_first_mask]
+          .groupby(group_keys)["Abs_Change"]
+          .rank(method="first", ascending=False)
+      )
+
+    return df_diff.dropna(subset=["EndDate"]).copy()
+
+  def calc_industry_turnover_detail(
+      self, top_change_n: int | None = None
+  ) -> pd.DataFrame:
+    """输出行业调仓环比变动明细表（剔除首期）"""
+    df_diff = self._get_raw_turnover_diff_df()
+    if df_diff.empty:
+      return pd.DataFrame()
+
+    df_diff = df_diff[~df_diff["Is_First_Period"]].copy()
+    if top_change_n is not None:
+      df_diff = df_diff[df_diff["Change_Rank"] <= top_change_n].copy()
+
+    df_diff["ReportTypeID"] = df_diff["ReportTypeID"].astype("Int64")
+    df_diff["Change_Rank"] = df_diff["Change_Rank"].astype("Int64")
+
+    output_cols = [
+        "MasterFundCode",
+        "EndDate",
+        "ReportTypeID",
+        "IndustryName",
+        "Prev_Weight_NAV",
+        "Curr_Weight_NAV",
+        "Weight_Change_Pct",
+        "Change_Rank",
+    ]
+    if "IndustryCode" in df_diff.columns:
+      output_cols.insert(3, "IndustryCode")
+
+    return (
+        df_diff[output_cols]
+        .sort_values(by=["MasterFundCode", "EndDate", "Change_Rank"])
+        .reset_index(drop=True)
+    )
+
+  def export_do_factors(
+      self,
+      save_dir: str = "data/intermediate/do_factors_3d",
+      ind_return_df: pd.DataFrame | None = None,
+      fund_return_df: pd.DataFrame | None = None,
+  ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """🌟 [v2.0 核心方法] 将左侧 Do 端持仓指标拆分为两张标准因子表并存入 data/intermediate/do_factors_3d：
+
+    1. factor_do_turnover_3d.csv（3D 主键：[MasterFundCode, EndDate, Industry]）
+       -> 存放核心被解释变量：Weight_Change_Pct（名义行业权重变动）、Active_Weight_Change（主动净调仓）
+    2. factor_fund_controls_2d.csv（2D 主键：[MasterFundCode, EndDate]）
+       -> 存放基金层面控制变量：HHI分散度指数、集中度、真实总股仓NAV占比、Fund_Ind_Turnover（行业总换手率）
+    """
+    df_turnover = self.calc_industry_turnover_detail(top_change_n=None)
+    if df_turnover.empty:
+      print("⚠️ 有效调仓面板为空（可能是仅包含单期数据，无法计算环比变动）。")
+      return pd.DataFrame(), pd.DataFrame()
+
+    # =========================================================
+    # 表 1：3D 行业调仓因子表 [MasterFundCode, EndDate, Industry]
+    # =========================================================
+    df_do_3d = df_turnover.rename(columns={"IndustryName": "Industry"}).copy()
+
+    # 可选：剔除市场行情被动涨跌漂移，计算主动净调仓 Active_Weight_Change
+    if (
+        ind_return_df is not None
+        and fund_return_df is not None
+        and not ind_return_df.empty
+        and not fund_return_df.empty
+    ):
+      df_do_3d = df_do_3d.merge(
+          ind_return_df[["EndDate", "Industry", "Ind_Quarter_Return"]],
+          on=["EndDate", "Industry"],
+          how="left",
+      ).merge(
+          fund_return_df[["MasterFundCode", "EndDate", "Fund_Quarter_Return"]],
+          on=["MasterFundCode", "EndDate"],
+          how="left",
+      )
+      drift_factor = (1.0 + df_do_3d["Ind_Quarter_Return"].fillna(0.0)) / (
+          1.0 + df_do_3d["Fund_Quarter_Return"].fillna(0.0)
+      )
+      df_do_3d["Active_Weight_Change"] = (
+          df_do_3d["Curr_Weight_NAV"]
+          - df_do_3d["Prev_Weight_NAV"] * drift_factor
+      )
+    else:
+      df_do_3d["Active_Weight_Change"] = np.nan
+
+    keys_3d = ["MasterFundCode", "EndDate", "Industry"]
+    cols_3d = keys_3d + [
+        "ReportTypeID",
+        "Prev_Weight_NAV",
+        "Curr_Weight_NAV",
+        "Weight_Change_Pct",
+        "Active_Weight_Change",
+    ]
+    df_do_3d = df_do_3d[cols_3d].sort_values(by=keys_3d).reset_index(drop=True)
+
+    # =========================================================
+    # 表 2：2D 基金层面控制变量表 [MasterFundCode, EndDate]
+    # =========================================================
+    keys_2d = ["MasterFundCode", "EndDate"]
+    # 计算基金当期行业整体换手率：0.5 * sum(|ΔW|)
+    df_turnover_rate = (
+        df_do_3d.groupby(keys_2d)["Weight_Change_Pct"]
+        .agg(Fund_Ind_Turnover=lambda s: 0.5 * s.abs().sum())
+        .reset_index()
+    )
+
+    df_static = self.calc_all_metrics_vectorized()
+    if not df_static.empty:
+      static_cols = keys_2d + [
+          "HHI分散度指数",
+          "Top3行业集中度",
+          "Top5行业集中度",
+          "真实总股仓NAV占比",
+      ]
+      df_controls_2d = df_static[static_cols].merge(
+          df_turnover_rate, on=keys_2d, how="left"
+      )
+    else:
+      df_controls_2d = df_turnover_rate
+
+    df_controls_2d = (
+        df_controls_2d.sort_values(by=keys_2d).reset_index(drop=True)
+    )
+
+    # =========================================================
+    # 独立落盘至 data/intermediate/do_factors_3d
+    # =========================================================
+    if save_dir:
+      os.makedirs(save_dir, exist_ok=True)
+      path_3d = os.path.join(save_dir, "factor_do_turnover_3d.csv")
+      path_2d = os.path.join(save_dir, "factor_fund_controls_2d.csv")
+
+      df_do_3d.to_csv(path_3d, index=False, encoding="utf-8-sig")
+      df_controls_2d.to_csv(path_2d, index=False, encoding="utf-8-sig")
+
+      print(f"✅ 左侧 Do 端因子已拆分并保存至目录 [{save_dir}]：")
+      print(
+          f"   1. 3D 行业调仓因子表 -> {path_3d} (观测量: {len(df_do_3d):,} 条)"
+      )
+      print(
+          f"   2. 2D 基金控制变量表 -> {path_2d} (观测量:"
+          f" {len(df_controls_2d):,} 条)"
+      )
+
+    return df_do_3d, df_controls_2d
+
+    
+  def get_global_unique_industries(self) -> list:
         """
-        内部辅助方法：保留 Is_First_Period 标识的原始时序差分大表
+        🌐 【全局视角】直接提取整张表去重后的所有行业名称，作为全局候选集
         """
         df = self.clean_df.copy()
         if df.empty:
-            return pd.DataFrame()
-
-        df["Type_Priority"] = np.where(df["ReportTypeID"] == 5, 2, np.where(df["ReportTypeID"] == 2, 1, 0))
-        df["Max_Priority"] = df.groupby(["MasterFundCode", "EndDate"])["Type_Priority"].transform("max")
-        df = df[df["Type_Priority"] == df["Max_Priority"]].copy()
+            return []
         
-        group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
+        # 排除空值，直接全局 unique
+        return df["IndustryName"].dropna().unique().tolist()
 
-        timeline = df[group_keys].drop_duplicates().sort_values(by=["MasterFundCode", "EndDate"]).copy()
-        timeline["Time_Seq"] = timeline.groupby("MasterFundCode").cumcount() + 1
-        df = df.merge(timeline[group_keys + ["Time_Seq"]], on=group_keys, how="left")
-
-        df_curr = df[group_keys + ["IndustryCode", "IndustryName", "FairValueToNAV", "Time_Seq"]].copy()
-        df_curr = df_curr.rename(columns={"FairValueToNAV": "Curr_Weight_NAV"})
+  def get_global_unique_industries_str(self) -> str:
+        """
+        🌐 【全局视角】直接提取整张表去重后的所有行业名称，并直接拼接为带单引号的字符串，
+        专为大模型 Prompt 注入设计。
+        """
+        df = self.clean_df.copy()
+        if df.empty:
+            return ""
         
-        df_prev = df[["MasterFundCode", "IndustryName", "FairValueToNAV", "Time_Seq"]].copy()
-        df_prev["Time_Seq"] = df_prev["Time_Seq"] + 1  
-        df_prev = df_prev.rename(columns={"FairValueToNAV": "Prev_Weight_NAV"})
-
-        df_diff = df_curr.merge(df_prev, on=["MasterFundCode", "IndustryName", "Time_Seq"], how="outer")
-        df_diff = df_diff.sort_values(by=["MasterFundCode", "Time_Seq"])
+        # 1. 提取全局去重列表
+        unique_list = df["IndustryName"].dropna().unique().tolist()
         
-        df_diff["MasterFundCode"] = df_diff["MasterFundCode"].ffill().bfill()
-        df_diff["EndDate"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])["EndDate"].transform(lambda x: x.ffill().bfill())
-        df_diff["ReportTypeID"] = df_diff.groupby(["MasterFundCode", "Time_Seq"])["ReportTypeID"].transform(lambda x: x.ffill().bfill())
+        # 2. 直接在内部拼接好带单引号的字符串
+        formatted_str = ", ".join([f"'{ind}'" for ind in unique_list])
         
-        df_diff["Curr_Weight_NAV"] = df_diff["Curr_Weight_NAV"].fillna(0.0)
-        df_diff["Prev_Weight_NAV"] = df_diff["Prev_Weight_NAV"].fillna(0.0)
-        
-        df_diff["Weight_Change_Pct"] = df_diff["Curr_Weight_NAV"] - df_diff["Prev_Weight_NAV"]
-        df_diff["Abs_Change"] = df_diff["Weight_Change_Pct"].abs()
-
-        df_diff["Is_First_Period"] = df_diff.groupby("MasterFundCode")["Time_Seq"].transform("min") == df_diff["Time_Seq"]
-        
-        non_first_mask = ~df_diff["Is_First_Period"]
-        if non_first_mask.any():
-            df_diff.loc[non_first_mask, "Change_Rank"] = df_diff[non_first_mask].groupby(group_keys)["Abs_Change"].rank(method="first", ascending=False)
-        
-        return df_diff.dropna(subset=["EndDate"]).copy()
-
-
-    def export_results(self, output_dir: str = "/Users/solaartemis/Hypocrisies/output/data", top_change_n: int = 5):
-        import os
-        if not os.path.exists(output_dir):
-            os.makedirs(output_dir)
-            
-        static_board = self.calc_all_metrics_vectorized()
-        turnover_detail = self.calc_industry_turnover_detail(top_change_n=top_change_n)
-        master_panel = self.calc_master_panel_matrix()
-        
-        file_name = "基金行业持仓及调仓全量矩阵看板.xlsx"
-        full_excel_path = os.path.join(output_dir, file_name)
-        
-        with pd.ExcelWriter(full_excel_path, engine="openpyxl") as writer:
-            static_board.to_excel(writer, sheet_name="全仓行业持仓静态看板", index=False)
-            turnover_detail.to_excel(writer, sheet_name=f"时序调仓绝对值前{top_change_n}明细", index=False)
-            if not master_panel.empty:
-                master_panel.to_excel(writer, sheet_name="基金时序宽表大盘", index=False)
-            
-        print(f"🎉 导出成功！最新大盘宽表已沉淀至：\n🔗 {full_excel_path}\n")
-
-    def export_to_json_fact(self, top_n: int = 5) -> dict:
-        turnover_df = self.calc_industry_turnover_detail(top_change_n=top_n)
-        if turnover_df.empty:
-            return {}
-
-        structured_data = {}
-        group_keys = ["MasterFundCode", "EndDate", "ReportTypeID"]
-        for (fund_code, end_date, report_type_id), group in turnover_df.groupby(group_keys):
-            key = f"{fund_code}_{end_date}_R{report_type_id}"
-            actions = []
-            for _, row in group.iterrows():
-                change_val = row["Weight_Change_Pct"]
-                if change_val > 0.5:
-                    action_type = "加仓"
-                elif change_val < -0.5:
-                    action_type = "减仓"
-                else:
-                    action_type = "持平"
-
-                actions.append({
-                    "industry": row["IndustryName"],
-                    "action_type": action_type,
-                    "weight_change_pct": round(float(change_val), 2),
-                    "change_rank": int(row["Change_Rank"])
-                })
-
-            structured_data[key] = {
-                "fund_code": str(fund_code),
-                "end_date": str(end_date),
-                "report_type_id": int(report_type_id),
-                "actual_actions": actions,
-                "fact_summary": f"在 {end_date} 报告期，调仓最大的是 {actions[0]['industry']}（变动 {actions[0]['weight_change_pct']}%）"
-            }
-        return structured_data
-
+        return formatted_str
+    
 
 if __name__ == "__main__":
-    df = pd.read_csv('/Users/solaartemis/Hypocrisies/Say-Do-Gap-Project/data/processed/combined_fund_industry_class.csv')
-    analyzer = FundIndustryAnalyzer(df)
-    
-    master_matrix = analyzer.calc_master_panel_matrix()
-    print("\n==================== 🌟 基金宏观与调仓全景大宽表 🌟 ====================")
-    print(master_matrix.head().to_string(index=False))
-    
-    OUTPUT_DIR = '/Users/solaartemis/Hypocrisies/Say-Do-Gap-Project/data/processed'
-    analyzer.export_results(output_dir=OUTPUT_DIR, top_change_n=5)
+  # 1. 合并原始持仓底表（存放在 data/processed 作为清洗后的基础数据）
+  analyzer = FundIndustryAnalyzer.from_raw_folder(
+      input_folder="data/raw/quantitative_market/按行业分类的股票投资组合文件154250256",
+      output_folder="data/processed",
+      output_filename="clean_all_fund_holdings.csv",
+      target_funds=None,
+      min_end_date="2025-01-01",
+  )
 
+  # 2. 导出拆分后的左侧 Do 端独立因子表到 data/intermediate/do_factors_3d
+  df_do_3d, df_ctrl_2d = analyzer.export_do_factors(
+      save_dir="data/intermediate/do_factors_3d"
+  )
 
-    
-    # 纯矩阵流并行运算
-    full_board = analyzer.calc_all_metrics_vectorized()
-    
-    print("\n==================== ⚡️ 真正全仓(境内+境外拼图)行业持仓看板大表 ⚡️ ====================")
-    print(full_board.to_string(index=False))
-
-    
-    # 2. 一键获取所有基金、所有时间点的“全量行业”调仓明细表
-    turnover_detail_all = analyzer.calc_industry_turnover_detail()
-    turnover_top3 = analyzer.calc_industry_turnover_detail(top_change_n=5)
-    print("\n==================== ⚡️ 自由筛选视角：调仓绝对值前 3 异动明细大表 ⚡️ ====================")
-    print(turnover_top3.to_string(index=False))
-    
-    # --- 💡 自由筛选示例展示 ---
-    print("\n==================== 🔍 衍生操作：直接用 pandas 过滤出‘大举加仓(>4%)’的行业记录 ====================")
-    heavy_buying = turnover_detail_all[turnover_detail_all["Weight_Change_Pct"] > 4.0]
-    print(heavy_buying.to_string(index=False))
-
-
-    structured_data = analyzer.export_to_json_fact()
-    print('structured_data:\n',structured_data)
+  print("\n--- 1. 3D 行业调仓因子预览 ---")
+  print(df_do_3d.head(8))
+  print("\n--- 2. 2D 基金控制变量预览 ---")
+  print(df_ctrl_2d.head(8))

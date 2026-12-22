@@ -1,226 +1,176 @@
-# /Users/solaartemis/Hypocrisies/Say-Do-Gap-Project/main.py
 import json
 import os
+import re
 import time
-from pathlib import Path
-import pandas as pd
 from google import genai
 from google.genai import types
+import pandas as pd
 
-# 引入全局配置
+# 引入全局配置与左右两侧核心模块化组件
 from config import settings
+from core_engine.panel_assembler import PanelAssembler
+from core_engine.regression_runner import SayDoRegressionRunner
+from core_engine.heterogeneity_runner import HeterogeneityMechanismRunner
+from left_branch.filter import merge_and_clean_holdings
 from left_branch.FundIndustryAnalyzer import FundIndustryAnalyzer
-from left_branch.map_key_to_report_filename import map_key_to_report_filename
-from left_branch.filter import batch_filter_and_save  # 🌟 引入解耦后的过滤函数
+from left_branch.fund_controls_builder import FundControlsBuilder
 from right_branch.agent1_feature import Agent1Feature
-from core_engine.comparator import COMPARATOR
+from right_branch.say_panel_builder import SayPanelBuilder
+from right_branch.time_decay_aligner import TimeDecayAligner
+from visualization.academic_report_generator import AcademicReportGenerator
+
+# 报告后缀到标准报告截止日的映射表
+REPORT_TYPE_TO_MD = {
+    "Q1": "03-31",
+    "Q2": "06-30",
+    "HY": "06-30",
+    "Q3": "09-30",
+    "Q4": "12-31",
+    "FY": "12-31",
+}
 
 def call_gemini_with_rotation(client, contents, config, max_retries_per_model=2):
-    """
-    智能多模型轮换与重试调用函数：
-    - 优先使用 settings.DEFAULT_MODEL
-    - 若遇到 503 过载，进行指数退避重试
-    - 若遇到配额耗尽（RESOURCE_EXHAUSTED / 429 / exhausted），自动切换到下一个备用模型
-    """
-    # 构造模型尝试队列：以 DEFAULT_MODEL 打头，后面跟上 FALLBACK_MODELS 中不重复的模型
-    models_to_try = [settings.DEFAULT_MODEL]
-    if hasattr(settings, "FALLBACK_MODELS"):
-        for m in settings.FALLBACK_MODELS:
-            if m not in models_to_try:
-                models_to_try.append(m)
+  """智能多模型轮换与重试调用函数"""
+  models_to_try = [settings.DEFAULT_MODEL]
+  if hasattr(settings, "FALLBACK_MODELS"):
+    for m in settings.FALLBACK_MODELS:
+      if m not in models_to_try:
+        models_to_try.append(m)
 
-    for model_idx, current_model in enumerate(models_to_try):
-        delay = 3
-        for attempt in range(max_retries_per_model):
-            try:
-                # print(f"🤖 正在尝试调用模型: [{current_model}] (尝试 {attempt + 1}/{max_retries_per_model})")
-                response = client.models.generate_content(
-                    model=current_model,
-                    contents=contents,
-                    config=config
-                )
-                return response
-            except Exception as e:
-                err_str = str(e)
-                # 1. 触发 503 过载限流：同模型内重试
-                if "503" in err_str or "UNAVAILABLE" in err_str or "high demand" in err_str:
-                    if attempt < max_retries_per_model - 1:
-                        print(f"⚠️ [{current_model}] 触发 503 过载，等待 {delay} 秒后重试...")
-                        time.sleep(delay)
-                        delay *= 2
-                        continue
-                
-                # 2. 触发配额耗尽 / 额度超限 (Quota Exhausted / 429)：直接切换到下一个模型
-                if "RESOURCE_EXHAUSTED" in err_str or "429" in err_str or "exhausted" in err_str.lower():
-                    print(f"🛑 [{current_model}] 触发配额耗尽 (Exhausted/429)。")
-                    break  # 跳出当前模型的重试循环，进入外层切换下一个模型
-                
-                # 其他未知错误如果是最后一次尝试，则向上抛出
-                if attempt == max_retries_per_model - 1 and model_idx == len(models_to_try) - 1:
-                    raise e
-                else:
-                    print(f"⚠️ [{current_model}] 调用出错: {err_str}，准备切换/重试...")
-                    break
-
-        if model_idx < len(models_to_try) - 1:
-            next_model = models_to_try[model_idx + 1]
-            print(f"🔄 正在无缝切换至备用模型: [{next_model}]...")
-            time.sleep(2)
-
-    raise RuntimeError("❌ 致命错误：所有备用模型的调用额度均已耗尽或请求失败！")
-
-
-
-def run_say_do_pipeline(
-    target_funds: list,
-    target_end_dates: list,
-    target_report_types: list,
-    input_folder: str = settings.IND_DIR,
-    output_folder: str = settings.PROCESSED_DIR,
-    output_filename: str = settings.FILTERD_INDUSTRY_FILENAME ,
-    text_dir: str = settings.TEXT_DIR,
-    details_json_folder: str = settings.DETAILS_JSON_DIR,
-    output_panel_csv: str = settings.OUTPUT_PANEL_CSV,
-    target_keys: list = None,
-    skip_existing: bool = True,  # 🌟 新增参数：True 表示跳过已处理过的 Key，False 表示强制重新跑批覆盖
-):
-  print("==================================================")
-  print(f"🚀 启动 Say-Do Gap 全链路自动化对齐流水线 (跳过已存在模式: {skip_existing})...")
-  print("==================================================")
-
-
-
-  # 1. 初始化客户端
-  client = genai.Client()
-
-  # 2. 自动化确保输出目录存在
-  os.makedirs(details_json_folder, exist_ok=True)
-  os.makedirs(output_folder, exist_ok=True)
-  os.makedirs(os.path.dirname(output_panel_csv), exist_ok=True)
-
-  # 3. 调用 filter 模块扫描并清洗原始持仓数据（接收返回的大表与智能稽核缺失列表）
-  print(f"\n[左侧分支] 正在调用 filter 模块扫描并清洗原始持仓数据...")
-  df_holding, missing_keys = batch_filter_and_save(
-      input_folder=input_folder,
-      output_folder=output_folder,
-      output_filename=output_filename,
-      target_funds=target_funds,
-      target_end_dates=target_end_dates,
-      target_report_types=target_report_types,
-  )
-
-  #   把精准的 missing_keys 存起来
-  audit_json_path = os.path.join(output_folder, "missing_keys_audit.json")
-  with open(audit_json_path, "w", encoding="utf-8") as f:
-    json.dump(missing_keys, f, ensure_ascii=False, indent=4)
-  print(f"📋 审计稽核清单已独立归档至：{audit_json_path}") 
-
-  if df_holding is None or df_holding.empty:
-    print("[错误] 过滤后得到的持仓数据为空，流水线终止。")
-    return
-  
-
-# 5. 生成持仓事实矩阵
-  analyzer = FundIndustryAnalyzer(df_holding)
-  json_fact_dict = analyzer.export_to_json_fact(top_n=5)
-  print(f"\n[左侧分支] 成功生成持仓事实矩阵，共计提取到 {len(json_fact_dict)} 个有效观测样本")
-
-  success_count = 0
-  skip_count = 0
-  failure_count = 0
-  
-  # 优先读取已有的 panel csv（支持断点续跑和增量追加写入）
-  existing_records = []
-  if os.path.exists(output_panel_csv):
+  for model_idx, current_model in enumerate(models_to_try):
+    delay = 3
+    for attempt in range(max_retries_per_model):
       try:
-          df_old = pd.read_csv(output_panel_csv)
-          existing_records = df_old.to_dict(orient="records")
-      except Exception:
-          pass
-  
-  panel_dict = {row["composite_key"]: row for row in existing_records}
+        response = client.models.generate_content(
+            model=current_model, contents=contents, config=config
+        )
+        return response
+      except Exception as e:
+        err_str = str(e)
+        if (
+            "503" in err_str
+            or "UNAVAILABLE" in err_str
+            or "high demand" in err_str
+        ):
+          if attempt < max_retries_per_model - 1:
+            print(
+                f"⚠️ [{current_model}] 触发 503 过载，等待 {delay} 秒后重试..."
+            )
+            time.sleep(delay)
+            delay *= 2
+            continue
 
-  # 6. 遍历观测点进行大模型对齐分析
-  failed_keys = []
-  for composite_key, fact_data in json_fact_dict.items():
-    if target_keys is not None and composite_key not in target_keys:
+        if (
+            "RESOURCE_EXHAUSTED" in err_str
+            or "429" in err_str
+            or "exhausted" in err_str.lower()
+        ):
+          print(f"🛑 [{current_model}] 触发配额耗尽 (Exhausted/429)。")
+          break
+
+        if attempt == max_retries_per_model - 1 and model_idx == len(
+            models_to_try
+        ) - 1:
+          raise e
+        else:
+          print(f"⚠️ [{current_model}] 调用出错: {err_str}，准备切换/重试...")
+          break
+
+    if model_idx < len(models_to_try) - 1:
+      next_model = models_to_try[model_idx + 1]
+      print(f"🔄 正在无缝切换至备用模型: [{next_model}]...")
+      time.sleep(2)
+
+  raise RuntimeError("❌ 致命错误：所有备用模型的调用额度均已耗尽或请求失败！")
+
+def parse_filename_metadata(filename: str) -> dict | None:
+  """从文件名（如 000457_2026HY_李博.txt）提取基金代码、年份、报告类型和标准截止日期"""
+  match = re.match(
+      r"^(\d{6})_(\d{4})(Q1|Q2|HY|Q3|Q4|FY)_(.+)\.txt$", filename
+  )
+  if not match:
+    return None
+  fund_code, year, report_type, manager_name = match.groups()
+  end_date = f"{year}-{REPORT_TYPE_TO_MD[report_type]}"
+  return {
+      "fund_code": fund_code,
+      "year": year,
+      "report_type": report_type,
+      "end_date": end_date,
+      "manager_name": manager_name,
+      "base_key": f"{fund_code}_{year}{report_type}",
+  }
+
+def step1_extract_say_from_texts(
+    oper_dir: str,
+    view_dir: str,
+    details_json_folder: str,
+    global_candidates_str: str,
+    target_funds: list | None = None,
+    skip_existing: bool = True,
+):
+  """【阶段 1】双目录 (oper_text + view_text) 增量大模型语义提取"""
+  print("\n" + "=" * 60)
+  print("🤖 [阶段 1/5] 启动双目录大模型跨期情绪提取 (支持断点续传)")
+  print("=" * 60)
+
+  client = genai.Client()
+  os.makedirs(details_json_folder, exist_ok=True)
+
+  source_dirs = {"oper": oper_dir, "view": view_dir}
+  success_count, skip_count, failure_count = 0, 0, 0
+  failed_items = []
+
+  for branch_tag, dir_path in source_dirs.items():
+    if not os.path.exists(dir_path):
+      print(f"⚠️ 目录不存在，跳过: {dir_path}")
+      continue
+
+    txt_files = sorted([f for f in os.listdir(dir_path) if f.endswith(".txt")])
+    print(f"📂 扫描 [{branch_tag}] 目录，共 {len(txt_files)} 个文件...")
+
+    for filename in txt_files:
+      meta = parse_filename_metadata(filename)
+      if not meta:
+        continue
+      if target_funds and meta["fund_code"] not in target_funds:
         continue
 
-    # 🌟 增量跳过判断：如果开启了 skip_existing 且缓存文件已存在，直接跳过
-    detail_json_path = os.path.join(details_json_folder, f"{composite_key}.json")
-    if skip_existing and composite_key in panel_dict and os.path.exists(detail_json_path):
-        print(f"\n⏩ [跳过已有] 检测到 Key [{composite_key}] 已存在缓存结果，自动跳过。")
+      save_key = f"{branch_tag}_{meta['base_key']}"
+      out_json_path = os.path.join(details_json_folder, f"{save_key}.json")
+
+      if skip_existing and os.path.exists(out_json_path):
         skip_count += 1
         continue
 
-    fund_code = fact_data["fund_code"]
-    end_date = fact_data["end_date"]
-    report_type_id = fact_data["report_type_id"]
+      file_path = os.path.join(dir_path, filename)
+      with open(file_path, "r", encoding="utf-8") as f:
+        report_text = f.read().strip()
 
-    print(f"\n--------------------------------------------------")
-    print(f"📌 当前处理观测点: [Key: {composite_key}]")
+      print(f"📌 解析 [{save_key}] ({filename}, {len(report_text)} 字)...")
 
-    # 1. 查找文本文件路径
-    matched_file_path = map_key_to_report_filename(
-        fund_code=fund_code,
-        end_date=end_date,
-        report_type_id=report_type_id,
-        text_dir=text_dir,
-    )
-
-    # 2. 细分判定：是“报告压根没有（文件缺失）”还是“文本存在但未披露”
-    is_report_missing = False
-    is_text_un_disclosed = False
-    report_text = ""
-
-    if not matched_file_path or not os.path.exists(matched_file_path):
-        is_report_missing = True
-    else:
-        with open(matched_file_path, "r", encoding="utf-8") as f:
-            report_text = f.read().strip()
-        
-        if not report_text or "未披露" in report_text or "该章节未披露" in report_text or "本报告期无" in report_text:
-            is_text_un_disclosed = True
-
-    try:
-      # 3. 分支处理：报告完全缺失
-      if is_report_missing:
-          print(f"❌ [数据缺失] 未找到对应的文本文件，判定为报告完全缺失。")
+      try:
+        if (
+            not report_text
+            or "未披露" in report_text
+            or "该章节未披露" in report_text
+            or "本报告期无" in report_text
+        ):
           json_say_result = {
-              "report_content_nature": "report_missing",
-              "overall_sentiment": "数据缺失",
-              "industry_views": [],
-              "key_factors": ["原始文件缺失", "无法评估"],
-              "confidence_score": 0.0
+              "text_nature": "not_disclosed",
+              "macro_sentiment_score": 0.0,
+              "industry_sentiment_weights": [],
+              "key_factors": ["未披露或空白"],
+              "confidence_score": 1.0,
           }
-          comparison_result = {
-              "consistency_score": 0.0,
-              "gap_type": "报告缺失",
-              "diagnostic_summary": f"经系统核查，该基金在报告期 {end_date} 对应的文本文件未找到或未收录。",
-              "challenge_question": "由于底层文本完全缺失，管理人是否存在信披延迟、未按时公开披露或数据同步断裂的问题？"
-          }
-      
-      # 4. 分支处理：报告存在，但内容未披露/空白
-      elif is_text_un_disclosed:
-          print(f"⚠️ [合规风控提示] 文本存在但内容未披露/空白，触发合规异常记录。")
-          json_say_result = {
-              "report_content_nature": "not_disclosed",
-              "overall_sentiment": "合规异常",
-              "industry_views": [],
-              "key_factors": ["信息披露缺失", "合规风险"],
-              "confidence_score": 1.0
-          }
-          comparison_result = {
-              "consistency_score": 0.0,
-              "gap_type": "信息披露违规",
-              "diagnostic_summary": f"经系统核查，该基金在报告期 {end_date} 的运作分析章节存在未披露或空白情形。",
-              "challenge_question": "既然定期报告已发布，但运作分析章节却选择空置或未披露，管理人是在刻意回避业绩归因，还是有规避合规质询的嫌疑？"
-          }
-      
-      # 5. 正常走大模型 Agent 1 和 Agent 4 分析逻辑
-      else:
-          # Agent 1 提取 Say (带多模型轮换与 NoneType 防护)
-          prompt = Agent1Feature.get_prompt(report_text)
+        else:
+          prompt = Agent1Feature.get_prompt(
+              text_content=report_text,
+              fund_code=meta["fund_code"],
+              end_date=meta["end_date"],
+              report_type=meta["report_type"],
+              global_candidates_str=global_candidates_str,
+          )
           response = call_gemini_with_rotation(
               client=client,
               contents=prompt,
@@ -231,122 +181,232 @@ def run_say_do_pipeline(
               ),
           )
           if not response or not response.text:
-              raise ValueError("Gemini API 返回的文本内容为空 (None)")
+            raise ValueError("Gemini API 返回的文本内容为空 (None)")
           json_say_result = json.loads(response.text)
 
-          # Agent 4 对比 (带多模型轮换与灵魂质询)
-          compare_prompt = COMPARATOR.get_prompt(
-              fund_code=fund_code,
-              end_date=end_date,
-              report_type=f"R{report_type_id}",
-              json_say=json_say_result,
-              json_fact=fact_data,
-          )
-          compare_response = call_gemini_with_rotation(
-              client=client,
-              contents=compare_prompt,
-              config=types.GenerateContentConfig(
-                  system_instruction=COMPARATOR.SYSTEM_INSTRUCTION,
-                  response_mime_type="application/json",
-                  response_schema=COMPARATOR.COMPARISON_SCHEMA,
-              ),
-          )
-          if not compare_response or not compare_response.text:
-              raise ValueError("Agent 4 对比分析返回的文本内容为空 (None)")
-          comparison_result = json.loads(compare_response.text)
+        detail_record = {
+            "save_key": save_key,
+            "source_branch": branch_tag,
+            "fund_code": meta["fund_code"],
+            "end_date": meta["end_date"],
+            "report_type": meta["report_type"],
+            "manager_name": meta["manager_name"],
+            "source_filename": filename,
+            "right_say_json": json_say_result,
+        }
+        with open(out_json_path, "w", encoding="utf-8") as jf:
+          json.dump(detail_record, jf, ensure_ascii=False, indent=4)
 
-      # 归档中间态 JSON
-      detail_record = {
-          "composite_key": composite_key,
-          "left_do_fact": fact_data,
-          "right_say_json": json_say_result,
-          "comparison_result": comparison_result,
-      }
-      with open(
-          os.path.join(details_json_folder, f"{composite_key}.json"),
-          "w",
-          encoding="utf-8",
-      ) as jf:
-        json.dump(detail_record, jf, ensure_ascii=False, indent=4)
+        success_count += 1
+        print(f"   ✅ 归档成功 -> {save_key}.json")
+        time.sleep(0.5)
 
-      panel_row = {
-          "composite_key": composite_key,
-          "MasterFundCode": fund_code,
-          "EndDate": end_date,
-          "ReportTypeID": report_type_id,
-          "report_content_nature": json_say_result.get("report_content_nature", "not_disclosed"),
-          "overall_sentiment": json_say_result.get("overall_sentiment", "合规异常"),
-          "consistency_score": comparison_result.get("consistency_score", 0.0),
-          "gap_type": comparison_result.get("gap_type", "信息披露违规"),
-          "diagnostic_summary": comparison_result.get("diagnostic_summary", ""),
-          "challenge_question": comparison_result.get("challenge_question", ""),
-      }
-      panel_dict[composite_key] = panel_row
-      success_count += 1
-      print(f"✅ [处理成功并已归档]")
+      except Exception as e:
+        print(f"   ❌ [报错] {save_key}: {e}")
+        failure_count += 1
+        failed_items.append(save_key)
+        # 若触发配额耗尽，优雅中断阶段 1，直接用已有 JSON 继续跑后续面板与回归
+        if "所有备用模型的调用额度均已耗尽" in str(e):
+          print("⚠️ 检测到今日配额已耗尽，提前结束阶段 1，将使用当前已沉淀 JSON 继续执行下游流水线...")
+          break
 
-    except Exception as e:
-      print(f"❌ [报错]: {e}")
-      failure_count += 1
-      failed_keys.append(composite_key)
-    
+  print(
+      f"📊 [阶段 1 汇总] 新增成功: {success_count} | 跳过已有: {skip_count} |"
+      f" 失败: {failure_count}"
+  )
 
-  # 7. 最终汇总导出
-  print("\n" + "=" * 50)
-  if panel_dict:
-    df_panel = pd.DataFrame(list(panel_dict.values()))
-    df_panel.to_csv(output_panel_csv, index=False, encoding="utf-8-sig")
-    print(f"🎉 跑批完成！成功处理 {success_count} 个样本，失败 {failure_count} 个。")
-    print(f"📁 中间详情 JSON 保存在: {details_json_folder}")
-    print(f"📈 最终 Panel Data 大表已更新至: {output_panel_csv}")
-    # 📊 跑批结束后的汇总打印区域
+def run_full_v2_pipeline(
+    run_llm_extraction: bool = True,
+    rebuild_holdings_from_raw: bool = False,
+    half_life_days: float = 45.0,
+    target_funds: list | None = None,
+):
+  """v2.0 Say-Do Gap 端到端全链路主控流水线"""
+  print("============================================================")
+  print("🚀 启动 Say-Do Gap v2.0 端到端量化面板与实证流水线")
+  print("============================================================")
 
-    # 🌟 如果有失败的，直接在终端明明白白打印出来！
-    if failed_keys:
-        print(f"\n❌ 以下 {len(failed_keys)} 个失败的观测点 Key (Composite Key)，请复制定向排查：")
-        print("-" * 50)
-        for fk in failed_keys:
-            print(fk)
-        print("-" * 50)
-        
-        # 顺便独立保存成一个 JSON，方便后续直接传给代码定向重跑
-        failed_json_path = os.path.join(output_folder, "failed_keys_audit.json")
-        with open(failed_json_path, "w", encoding="utf-8") as f:
-            json.dump(failed_keys, f, ensure_ascii=False, indent=4)
-        print(f"📋 失败清单已自动保存至: {failed_json_path}")
+  # 路径统一配置
+  raw_ind_dir = "data/raw/quantitative_market/按行业分类的股票投资组合文件154250256"
+  clean_holdings_csv = "data/processed/clean_all_fund_holdings.csv"
+  oper_dir = "data/raw/quarterly_reports/oper_text"
+  view_dir = "data/raw/quarterly_reports/view_text"
+  details_json_dir = "data/intermediate/alignment_details"
+  say_4d_dir = "data/intermediate/say_factors_4d"
+  say_3d_dir = "data/intermediate/say_factors_3d"
+  do_3d_dir = "data/intermediate/do_factors_3d"
+  final_panel_csv = "data/processed/final_regression_panel_3d.csv"
+  reg_output_dir = "data/processed/regression_results"
 
+  # ------------------------------------------------------------
+  # [阶段 0 & 2] 左侧持仓加载与 Do 端 3D/2D 因子计算
+  # ------------------------------------------------------------
+  # print("\n" + "=" * 60)
+  # print("📊 [阶段 2/5] 加载左侧持仓底表并构建 Do 端 3D 调仓 & 2D 控制变量")
+  # print("=" * 60)
+
+  # if rebuild_holdings_from_raw or not os.path.exists(clean_holdings_csv):
+  #   analyzer = FundIndustryAnalyzer.from_raw_folder(
+  #       input_folder=raw_ind_dir,
+  #       output_folder="data/processed",
+  #       output_filename="clean_all_fund_holdings.csv",
+  #       target_funds=target_funds,
+  #       min_end_date="2025-01-01",
+  #   )
+  # else:
+  #   print(f"⚡ 检测到已缓存的清洗持仓底表，直接快速加载: {clean_holdings_csv}")
+  #   df_clean = pd.read_csv(clean_holdings_csv, dtype={"MasterFundCode": str})
+  #   analyzer = FundIndustryAnalyzer(df_clean)
+
+  # global_candidates_str = analyzer.get_global_unique_industries_str()
+  # analyzer.export_do_factors(save_dir=do_3d_dir)
+
+  # ------------------------------------------------------------
+  # [阶段 0 & 2] 左侧持仓加载与 Do 端 3D/2D 因子计算 + 外部控制变量提取
+  # ------------------------------------------------------------
+  print("\n" + "=" * 60)
+  print("📊 [阶段 2/5] 加载左侧持仓底表并构建 Do 端 3D 调仓 & 2D 控制变量")
+  print("=" * 60)
+
+  if rebuild_holdings_from_raw or not os.path.exists(clean_holdings_csv):
+    analyzer = FundIndustryAnalyzer.from_raw_folder(
+        input_folder=raw_ind_dir,
+        output_folder="data/processed",
+        output_filename="clean_all_fund_holdings.csv",
+        target_funds=target_funds,
+        min_end_date="2025-01-01",
+    )
   else:
-    print("⚠️ 未生成有效面板数据。")
-  print("=" * 50)
+    print(f"⚡ 检测到已缓存的清洗持仓底表，直接快速加载: {clean_holdings_csv}")
+    df_clean = pd.read_csv(clean_holdings_csv, dtype={"MasterFundCode": str})
+    analyzer = FundIndustryAnalyzer(df_clean)
 
+  global_candidates_str = analyzer.get_global_unique_industries_str()
+  analyzer.export_do_factors(save_dir=do_3d_dir)
+
+  # 新增：提取/加载基金层面扩展控制变量与真实公告日表
+  extra_ctrl_dir = "data/intermediate/fund_controls_2d"
+  extra_ctrl_csv = os.path.join(extra_ctrl_dir, "factor_fund_extra_controls_2d.csv")
+  declare_date_csv = os.path.join(extra_ctrl_dir, "factor_declare_dates.csv")
+
+  if rebuild_holdings_from_raw or not os.path.exists(extra_ctrl_csv) or not os.path.exists(declare_date_csv):
+    ctrl_builder = FundControlsBuilder(base_raw_dir="data/raw/quantitative_market")
+    df_extra_controls, df_declare_dates = ctrl_builder.build_all_controls(
+        target_funds=target_funds,
+        min_end_date="2025-01-01",
+        save_dir=extra_ctrl_dir,
+    )
+  else:
+    print(f"⚡ 检测到已缓存的基金扩展控制变量与公告日表，直接加载: {extra_ctrl_dir}")
+    df_extra_controls = pd.read_csv(extra_ctrl_csv, dtype={"MasterFundCode": str})
+    df_declare_dates = pd.read_csv(declare_date_csv, dtype={"MasterFundCode": str})
+
+  # 剔除被动指数型基金（如 004856，IsActiveOrPassive == 2），保留主动管理型基金
+  if "IsActiveOrPassive" in df_extra_controls.columns:
+    passive_funds = set(
+        df_extra_controls.loc[df_extra_controls["IsActiveOrPassive"] == 2, "MasterFundCode"]
+        .astype(str)
+        .str.zfill(6)
+        .unique()
+    )
+    if passive_funds:
+      print(f"🧹 自动过滤被动指数型基金: {sorted(passive_funds)}")
+      df_extra_controls = df_extra_controls[~df_extra_controls["MasterFundCode"].isin(passive_funds)].copy()
+
+
+  # ------------------------------------------------------------
+  # [阶段 1] 右侧文本大模型提取（按需开关，默认断点续传）
+  # ------------------------------------------------------------
+  if run_llm_extraction:
+    step1_extract_say_from_texts(
+        oper_dir=oper_dir,
+        view_dir=view_dir,
+        details_json_folder=details_json_dir,
+        global_candidates_str=global_candidates_str,
+        target_funds=target_funds,
+        skip_existing=True,
+    )
+
+  # ------------------------------------------------------------
+  # [阶段 3] 右侧 JSON 展平为 4D 原子表 -> 时间衰减降维至 3D 因子表
+  # ------------------------------------------------------------
+  print("\n" + "=" * 60)
+  print("⏳ [阶段 3/5] 构建右侧 Say 端 4D 原子表并执行时间衰减降维 (4D -> 3D)")
+  print("=" * 60)
+
+  say_builder = SayPanelBuilder(details_json_dir=details_json_dir)
+  say_builder.build_4d_factors(save_dir=say_4d_dir)
+
+  decay_aligner = TimeDecayAligner(
+      input_4d_dir=say_4d_dir,
+      output_3d_dir=say_3d_dir,
+      half_life_days=half_life_days,
+  )
+  # decay_aligner.run_alignment(mode="decay_weighted", save=True)
+  decay_aligner.run_alignment(
+      mode="decay_weighted",
+      declare_date_df=df_declare_dates,
+      save=True,
+  )
+
+  # ------------------------------------------------------------
+  # [阶段 4] 左右四表向量化合并 + 哑变量 + 跨期滞后变量构造
+  # ------------------------------------------------------------
+  print("\n" + "=" * 60)
+  print("🔗 [阶段 4/5] 组装最终 3D 回归长面板 (含 Mention 哑变量与跨期对齐)")
+  print("=" * 60)
+
+  assembler = PanelAssembler(
+      do_3d_path=os.path.join(do_3d_dir, "factor_do_turnover_3d.csv"),
+      ctrl_2d_path=os.path.join(do_3d_dir, "factor_fund_controls_2d.csv"),
+      say_past_3d_path=os.path.join(
+          say_3d_dir, "factor_say_past_3d_decay_weighted.csv"
+      ),
+      say_fwd_3d_path=os.path.join(
+          say_3d_dir, "factor_say_forward_3d_decay_weighted.csv"
+      ),
+  )
+
+  df_final = assembler.assemble(
+      extra_controls_2d=df_extra_controls,
+      restrict_to_covered_funds=True,
+      save_path=final_panel_csv,
+  )
+
+  if df_final is not None and "FundSize" in df_final.columns:
+    df_final = df_final.dropna(subset=["FundSize"]).reset_index(drop=True)
+    df_final.to_csv(final_panel_csv, index=False, encoding="utf-8-sig")
+    print(f"🎯 剔除被动基金后，最终纯主动管理型回归长面板样本量: {len(df_final):,} 行")
+
+
+  # ------------------------------------------------------------
+  # [阶段 5] 运行四大核心实证面板回归并自动导出汇总表
+  # ------------------------------------------------------------
+  print("\n" + "=" * 60)
+  print("📈 [阶段 5/5] 执行实证面板回归检验并导出汇总表")
+  print("=" * 60)
+
+  runner = SayDoRegressionRunner(
+      panel_path=final_panel_csv,
+      output_dir=reg_output_dir,
+  )
+  runner.run_all_models(save_summary=True)
+
+  # 一键运行战略性展望与投资者监督/业绩压力异质性检验
+  ext_runner = HeterogeneityMechanismRunner(
+      panel_path=final_panel_csv,
+      output_dir=reg_output_dir,
+  )
+  ext_runner.run_all_extensions(save=True)
+
+  print("\n🎉 全链路执行完毕！")
 
 if __name__ == "__main__":
-    # 定义你的监控矩阵参数
-    my_funds = [
-        # "008099",  # 林英睿
-        # "004856",  # 建材指数
-        # "004890",  # 宫正
-        "000457",  # 李博
-        # "011340",  # 王晗
-        # "010245",  # 陈樱子
-        # "005267",  # 谭丽
-        # "006435",  # 杨锐文
-        # "260101",  # 杨锐文
-        # "260108",  # 刘彦春
-        # "006345",  # 刘彦春
-        # "162606",  # 刘彦春
-    ]
-    my_dates = ["2025-12-31", "2026-03-31", "2026-06-30"]
-    my_types = ["1", "2", "5", "6"]
+  run_full_v2_pipeline(
+      run_llm_extraction=False,         # 明天运行保持 True，自动断点续传补齐剩余文本；若只想调回归参数改为 False 即可秒出结果
+      rebuild_holdings_from_raw=False, # 已有 clean_all_fund_holdings.csv 缓存，设 False 秒级加载；若新增原始分卷改为 True
+      half_life_days=45.0,             # 信息衰减半衰期（天）
+      target_funds=None,               # None 表示处理全部文本覆盖基金
+  )
 
-    # 启动全链路流水线（支持指定 target_keys 增量补跑，全量跑则传 target_keys=None）
-
-
-    run_say_do_pipeline(
-        target_funds=my_funds,
-        target_end_dates=my_dates,
-        target_report_types=my_types,
-        skip_existing=False ,  # 💡 设为 True 则只跑没跑过的新 Key（增量跳过）；设为 False 则全部重新跑批覆盖！
-        target_keys=None  # 例如 ["006435_2026-06-30_R5", "260101_2026-03-31_R1"]
-
-    )
+  AcademicReportGenerator().generate_html_report()

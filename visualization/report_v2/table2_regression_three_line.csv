@@ -1,0 +1,20 @@
+﻿解释变量 / 模型设定,(1) 事后言行一致,(2) 事前承诺兑现,(3) 跨期预期偏差,(4) 选择性披露检验
+Say_Past_t (事后归因情绪),-0.1835,,,
+,(-0.11),,,
+Say_Forward_{t-1} (滞后一期展望),,-0.0198,,
+,,(-0.01),,
+Gap_Expectation (跨期预期偏差),,,-5.5741,
+,,,(-1.57),
+Say_Past_Filled (全样本零填充情绪),,,,0.4156
+,,,,(0.23)
+Past_Mentioned (选择性披露哑变量),,,,1.6875*
+,,,,(1.80)
+控制变量 (Controls),No (小样本基准),No (小样本基准),No (小样本基准),Yes (12项)
+基金固定效应 (Fund FE),No,No,No,Yes
+行业固定效应 (Industry FE),No,No,No,Yes
+时间固定效应 (Time FE),No,No,No,Yes
+聚类标准误 (Cluster SE),Fund Level,Fund Level,Fund Level,Fund Level
+覆盖基金数 (Funds),9,8,7,9
+观测样本量 (Observations),43,35,16,"1,107"
+拟合优度 (R-squared),0.0002,0.0000,0.0674,0.0497
+调整后 R² (Adj. R-squared),-0.0242,-0.0303,0.0008,-0.0067

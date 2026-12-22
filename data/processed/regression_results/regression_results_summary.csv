@@ -1,0 +1,5 @@
+﻿Model,Dep_Var,N_Obs,N_Funds,FE_Mode,R2,Adj_R2,say_past_score_Coef,say_past_score_t,say_forward_lag1_Coef,say_forward_lag1_t,Gap_Expectation_Coef,Gap_Expectation_t,say_past_filled_Coef,say_past_filled_t,past_mentioned_Coef,past_mentioned_t
+M1_事后言行一致(子样本),Weight_Change_Pct,43,9,Baseline OLS (Dry Run 小样本模式),0.0002,-0.0242,-0.1835,(-0.11),,,,,,,,
+M2_事前承诺兑现(跨期子样本),Weight_Change_Pct,35,8,Baseline OLS (Dry Run 小样本模式),0.0,-0.0303,,,-0.0198,(-0.01),,,,,,
+M3_跨期预期偏差(子样本),Weight_Change_Pct,16,7,Baseline OLS (Dry Run 小样本模式),0.0674,0.0008,,,,,-5.5741,(-1.57),,,,
+M4_选择性披露(全样本哑变量),Weight_Change_Pct,1107,9,Fund + Ind + Time FE + Controls,0.0497,-0.0067,,,,,,,0.4156,(0.23),1.6875*,(1.80)

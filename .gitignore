@@ -9,3 +9,15 @@ data/raw/quantitative_market/*.csv
 .venv/
 __pycache__/
 .DS_Store
+# === 科研数据与密钥安全隔离 ===
+.env
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+data/raw/
+data/intermediate/
+data/processed/clean_all_fund_holdings.csv
+raw_data_catalog.txt
+*copy*
+config/data/

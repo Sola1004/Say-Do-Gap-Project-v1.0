@@ -9,3 +9,5 @@ plotly>=5.0.0
 google-genai>=0.1.0
 IPython
 nbformat
+openpyxl
+statsmodels

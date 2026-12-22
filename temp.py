@@ -1,35 +1,44 @@
 
 
-# 1. 初始化 git 仓库
-git init
+import os
+import shutil
+import subprocess
 
-# 2. 将所有文件添加到暂存区（.gitignore 会自动帮你过滤掉 .venv 等不需要上传的临时文件）
-git add .
+# 1. 定义需要清理的本地路径
+root_dir = os.path.dirname(os.path.abspath(__file__))
+wrong_data_dir = os.path.join(root_dir, "config", "data")
+redundant_zip = os.path.join(root_dir, "Fund_IndustryStockClass.csv.zip")
 
-# 3. 提交本地 commit
-git commit -m "feat: initial release of Say-Do-Gap-Project v1.0 with LLM Say-Do Gap dashboard"
+print("🧼 开始本地大扫除...")
 
-# 4. 重命名默认分支为主分支 main
-git branch -M main
+# 清理 config 下面误生成的 data 文件夹
+if os.path.exists(wrong_data_dir):
+    shutil.rmtree(wrong_data_dir)
+    print(f"已强制删除本地误生成的脏路径: config/data/")
 
-# 5. 关联你的 GitHub 远程仓库（把下面链接换成你自己在 GitHub 上新建的空仓库地址）
-git remote add origin  https://github.com/Sola1004/Say-Do-Gap-Project-v1.0
-https://github.com/Sola1004/Say-Do-Gap-Project.git 
-# 6. 推送上去！
-git push -u origin main
+# 清理主目录下多余的压缩包
+if os.path.exists(redundant_zip):
+    os.remove(redundant_zip)
+    print(f"已成功删除主目录下的多余压缩包: Fund_IndustryStockClass.csv.zip")
 
-# 1. 精准、逐个将这五个超标的 CSV 文件从 Git 追踪中强制移除
-git rm --cached "data/raw/quantitative_market/按行业分类的股票投资组合文件/Fund_IndustryStockClass.csv"
-git rm --cached "data/raw/quantitative_market/按行业分类的股票投资组合文件/Fund_IndustryStockClass1.csv"
-git rm --cached "data/raw/quantitative_market/按行业分类的股票投资组合文件/Fund_IndustryStockClass2.csv"
-git rm --cached "data/raw/quantitative_market/按行业分类的股票投资组合文件/Fund_IndustryStockClass3.csv"
-git rm --cached "data/raw/quantitative_market/按行业分类的股票投资组合文件/Fund_IndustryStockClass4.csv"
+print("\n🚀 开始一键强制同步到 GitHub 云端...")
 
-# 2. 确保把打包好的压缩包加回 Git 追踪
-git add "/Users/solaartemis/Say-Do-Gap-Project/data/raw/quantitative_market/按行业分类的股票投资组合文件.zip"
+try:
+    # 强制把多余被删的文件记录进 git，并把最新的 data 文件夹和 notebook 统统打包
+    subprocess.run(["git", "rm", "--cached", "Fund_IndustryStockClass.csv.zip"], capture_output=True)
+    subprocess.run(["git", "rm", "-r", "--cached", "config/data"], capture_output=True)
+    
+    # 添加本地所有正确的最新修改（包括 data/ 里的 5 个 zip、Notebook 和 HTML）
+    subprocess.run(["git", "add", "data/", "Say_Do_Gap_Dashboard.ipynb", "Say_Do_Gap_Dashboard.html", "README.md"])
+    
+    # 提交并强行推送到云端仓库
+    subprocess.run(["git", "commit", "-m", "build: clean repository architecture and sync complete local dataset"])
+    result = subprocess.run(["git", "push", "origin", "main"], capture_output=True, text=True)
+    
+    if result.returncode == 0:
+        print("\n✨ 🎉 恭喜！本地大扫除完成，全套数据与最新面板已完美强推上云！")
+    else:
+        print(f"\n❌ Git 推送遇到了点小波折，报错信息：\n{result.stderr}")
 
-# 3. 提交这次干净的清理
-git commit -m "fix: remove heavy raw csv files explicitly and keep zip archive"
-
-# 4. 稳稳推送到远程仓库
-git push -u origin main
+except Exception as e:
+    print(f"❌ 运行过程中发生错误: {e}")

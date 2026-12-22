@@ -1,0 +1,10 @@
+﻿Specification,Dep_Var,N_Obs,N_Funds,FE_Mode,R2,say_forward_filled_Coef,say_forward_filled_t,fwd_mentioned_Coef,fwd_mentioned_t,say_past_filled_Coef,say_past_filled_t,past_mentioned_Coef,past_mentioned_t
+E1_事前展望战略披露(全样本),Weight_Change_Pct,1107,9,Full FE + Controls,0.0405,1.4822,(1.47),0.3190,(0.59),,,,
+E2_机构监督a_机构监督强(高机构占比),Weight_Change_Pct,555,6,Full FE + Controls,0.0412,,,,,-1.9688,(-0.69),1.3308,(0.93)
+E2_机构监督b_机构监督弱(散户主导),Weight_Change_Pct,552,7,Full FE + Controls,0.1437,,,,,3.3799**,(2.55),2.6228**,(2.45)
+E3_业绩压力a_前期业绩领先组,Weight_Change_Pct,566,9,Full FE + Controls,0.0769,,,,,-1.5581,(-0.33),3.6291,(1.31)
+E3_业绩压力b_前期业绩落后组,Weight_Change_Pct,541,9,Full FE + Controls,0.0818,,,,,2.6781,(1.28),-0.2577,(-0.14)
+E4_经理任期a_资深经理组(任期长),Weight_Change_Pct,559,6,Full FE + Controls,0.0451,,,,,1.2755,(0.93),0.1296,(0.25)
+E4_经理任期b_新锐经理组(职业担忧强),Weight_Change_Pct,548,5,Full FE + Controls,0.0813,,,,,-0.1400,(-0.05),3.3001**,(2.50)
+E5_内部人绑定a_高自购利益绑定组,Weight_Change_Pct,607,5,Full FE + Controls,0.0339,,,,,-1.3282,(-0.58),2.1672,(1.31)
+E5_内部人绑定b_低自购组,Weight_Change_Pct,500,4,Full FE + Controls,0.198,,,,,4.8960***,(3.37),1.5702***,(2.69)

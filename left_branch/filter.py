@@ -1,158 +1,145 @@
-import os
 import glob
+import os
 import pandas as pd
 
-def filter_fund_data(
+# 仅读取核心业务列，大幅降低内存占用，6个文件合并秒级完成
+CORE_COLS = [
+    "MasterFundCode",
+    "EndDate",
+    "ReportTypeID",
+    "IndustryCode",
+    "IndustryName",
+    "FairValue",
+    "FairValueToNAV",
+]
+
+def load_and_clean_single_csv(
     file_path: str,
-    target_funds: list,
-    target_end_dates: list,
-    target_report_types: list,
+    target_funds: list | None = None,
+    min_end_date: str = "2020-01-01",
+    valid_report_types: list | None = None,
 ) -> pd.DataFrame:
-    """【核心组件】负责单个 CSV 文件的精准筛选，类型自动对齐与防御"""
-    try:
-        # 1. 基础转换字典
-        base_dtype = {
-            "MasterFundCode": str,
-            "ReportTypeID": str,
-            "EndDate": str,
-        }
+  """单文件流式清洗：只读必要列、强转类型、剔除合计行与过早历史数据"""
+  try:
+    base_dtype = {
+        "MasterFundCode": str,
+        "ReportTypeID": str,
+        "EndDate": str,
+        "IndustryCode": str,
+        "IndustryName": str,
+    }
 
-        # 🤝【核心兼容逻辑】只读取第一行表头，动态判断是否追加 Symbol 列
-        preview_df = pd.read_csv(file_path, nrows=0)
-        if "Symbol" in preview_df.columns:
-            base_dtype["Symbol"] = str  # 如果是股票明细文件，动态加入股票代码的强转，消灭警告
+    # 动态检测表头，兼容不同分表列顺序
+    header_cols = pd.read_csv(file_path, nrows=0).columns.tolist()
+    cols_to_read = [c for c in CORE_COLS if c in header_cols]
 
-        # 2. 读取完整 CSV，加入 on_bad_lines='skip' 拯救因格式损坏而濒临跳过的文件
-        df = pd.read_csv(
-            file_path,
-            dtype=base_dtype,
-            on_bad_lines="skip",  # 遇到某一行列数不对（比如多出第13列）时自动跳过该行，不废掉整个文件
-        )
+    df = pd.read_csv(
+        file_path,
+        usecols=cols_to_read,
+        dtype=base_dtype,
+        on_bad_lines="skip",
+    )
 
-        # 统一将入参转换成清洗后的字符串列表
-        funds_str = [str(x).strip().zfill(6) for x in target_funds]
-        dates_str = [str(x).strip() for x in target_end_dates]
-        types_str = [str(x).strip() for x in target_report_types]
+    # 1. 基础格式清洗
+    df["MasterFundCode"] = df["MasterFundCode"].str.strip().str.zfill(6)
+    df["EndDate"] = df["EndDate"].str.strip()
+    df["ReportTypeID"] = df["ReportTypeID"].str.strip()
 
-        # 多条件联合筛选
-        condition = (
-            df["MasterFundCode"].isin(funds_str)
-            & df["EndDate"].isin(dates_str)
-            & df["ReportTypeID"].isin(types_str)
-        )
+    # 2. 剔除系统自带的“合计”行
+    df = df[df["IndustryName"] != "合计"]
 
-        return df[condition]
+    # 3. 时间窗口过滤（避免拉取过早的历史数据）
+    if min_end_date:
+      df = df[df["EndDate"] >= min_end_date]
 
-    except Exception as e:
-        file_name = os.path.basename(file_path)
-        print(
-            f"  ❌ 报告主公，读取文件 [{file_name}] 时遇到绊脚石: {e}，已自动跳过。"
-        )
-        return pd.DataFrame()  # 出错时返回空表，确保主程序不崩溃
+    # 4. 报告类型过滤（常规季报/半年报/年报：1~6）
+    if valid_report_types:
+      types_str = [str(x).strip() for x in valid_report_types]
+      df = df[df["ReportTypeID"].isin(types_str)]
 
+    # 5. 若指定了特定基金列表则过滤；若为 None 则保留全市场样本
+    if target_funds:
+      funds_str = [str(x).strip().zfill(6) for x in target_funds]
+      df = df[df["MasterFundCode"].isin(funds_str)]
 
+    return df
 
+  except Exception as e:
+    print(f"  ❌ 读取文件 [{os.path.basename(file_path)}] 失败: {e}，已跳过。")
+    return pd.DataFrame()
 
-def batch_filter_and_save(
+def merge_and_clean_holdings(
     input_folder: str,
-    output_folder: str,
-    output_filename: str,
-    target_funds: list,
-    target_end_dates: list,
-    target_report_types: list,
-):
-    """【调度引擎】负责扫描文件夹、调用单文件筛选函数、合并并保存数据，并智能稽核缺失 Key"""
-    if not os.path.exists(output_folder):
-        os.makedirs(output_folder)
-        print(f"📁 发现目标目录不存在，已自动创建：{output_folder}")
+    output_folder: str = "data/processed",
+    output_filename: str = "clean_all_fund_holdings.csv",
+    target_funds: list | None = None,
+    min_end_date: str = "2020-01-01",
+    valid_report_types: list | None = None,
+) -> pd.DataFrame:
+  """【v2.0 全样本合并引擎】扫描并合并 CSMAR 分卷 CSV，输出干净的持仓底表"""
+  if valid_report_types is None:
+    valid_report_types = ["1", "2", "3", "4", "5", "6"]
 
-    search_path = os.path.join(input_folder, "*.csv")
-    csv_files = glob.glob(search_path)
+  os.makedirs(output_folder, exist_ok=True)
+  csv_files = sorted(glob.glob(os.path.join(input_folder, "*.csv")))
 
-    if not csv_files:
-        print(f"⚠️ 警告：在路径 {input_folder} 下没有找到任何 CSV 文件！")
-        return pd.DataFrame(), []
+  if not csv_files:
+    print(f"⚠️ 路径 {input_folder} 下未找到 CSV 文件！")
+    return pd.DataFrame()
 
-    print(f"🚀 发现 {len(csv_files)} 个文件，开始调用 `filter_fund_data` 进行解耦过滤...")
+  mode_label = (
+      f"指定 {len(target_funds)} 只基金" if target_funds else "全市场全样本"
+  )
+  print(f"🚀 发现 {len(csv_files)} 个持仓分卷，启动 [{mode_label}] 合并清洗...")
 
-    all_filtered_dfs = []
-
-    for file_path in csv_files:
-        file_name = os.path.basename(file_path)
-        filtered_df = filter_fund_data(
-            file_path=file_path,
-            target_funds=target_funds,
-            target_end_dates=target_end_dates,
-            target_report_types=target_report_types,
-        )
-
-        if not filtered_df.empty:
-            all_filtered_dfs.append(filtered_df)
-            print(f"  ✅ 文件 [{file_name}] 筛选成功，留存 {len(filtered_df)} 条数据。")
-        else:
-            print(f"  ⚪ 文件 [{file_name}] 扫描完毕，无匹配。")
-
-    # 聚合战利品
-    if all_filtered_dfs:
-        final_df = pd.concat(all_filtered_dfs, ignore_index=True)
-        final_output_path = os.path.join(output_folder, output_filename)
-        
-        # 导出为 CSV
-        final_df.to_csv(final_output_path, index=False, encoding="utf-8-sig")
-        print(f"\n🎉 报告主公！解耦批处理完成。总共聚合了 {len(final_df)} 条精华数据。")
-        print(f"💾 最终文件已妥善保存至：{final_output_path}")
+  df_list = []
+  for fp in csv_files:
+    fname = os.path.basename(fp)
+    sub_df = load_and_clean_single_csv(
+        file_path=fp,
+        target_funds=target_funds,
+        min_end_date=min_end_date,
+        valid_report_types=valid_report_types,
+    )
+    if not sub_df.empty:
+      df_list.append(sub_df)
+      print(f"  ✅ [{fname}] 提取 {len(sub_df):,} 条有效持仓记录")
     else:
-        final_df = pd.DataFrame()
-        print("\n❌ 报告主公，所有文件翻遍了都没找到匹配数据，未生成文件。")
+      print(f"  ⚪ [{fname}] 无符合条件记录")
 
-    # 🌟 核心升级：根据公募基金披露常识，建立“日期 $\rightarrow$ 合法报告类型”的智能映射
-    expected_combinations = []
-    for f in target_funds:
-        for d in target_end_dates:
-            # 根据季末月份自动锁定合法的报告类型编码
-            if d.endswith("-03-31"):
-                valid_types = ["1"]          # 一季报
-            elif d.endswith("-06-30"):
-                valid_types = ["2", "5"]     # 二季报 / 半年度
-            elif d.endswith("-09-30"):
-                valid_types = ["3"]          # 三季报
-            elif d.endswith("-12-31"):
-                valid_types = ["4", "6"]     # 四季报 / 年度
-            else:
-                valid_types = [str(t) for t in target_report_types]
+  if not df_list:
+    print("❌ 未提取到任何有效数据。")
+    return pd.DataFrame()
 
-            # 只有当该报告类型在用户传入的 target_report_types 范围内时才纳入预期比对
-            for t in valid_types:
-                if t in [str(x) for x in target_report_types]:
-                    expected_combinations.append((str(f).zfill(6), str(d).strip(), str(t).strip()))
+  final_df = pd.concat(df_list, ignore_index=True)
 
-    if not final_df.empty:
-        actual_combinations = set(
-            zip(
-                final_df["MasterFundCode"].astype(str).str.zfill(6),
-                final_df["EndDate"].astype(str).str.strip(),
-                final_df["ReportTypeID"].astype(str).str.strip()
-            )
-        )
-    else:
-        actual_combinations = set()
+  # 强转数值列并去除完全重复的脏行
+  final_df["FairValue"] = pd.to_numeric(
+      final_df["FairValue"], errors="coerce"
+  ).fillna(0.0)
+  final_df["FairValueToNAV"] = pd.to_numeric(
+      final_df["FairValueToNAV"], errors="coerce"
+  ).fillna(0.0)
+  final_df = final_df.drop_duplicates(
+      subset=["MasterFundCode", "EndDate", "ReportTypeID", "IndustryName"]
+  ).reset_index(drop=True)
 
-    missing_keys = [
-        {"fund_code": f, "end_date": d, "report_type_id": t, "composite_key": f"{f}_{d}_R{t}"}
-        for (f, d, t) in expected_combinations
-        if (f, d, t) not in actual_combinations
-    ]
+  out_path = os.path.join(output_folder, output_filename)
+  final_df.to_csv(out_path, index=False, encoding="utf-8-sig")
+  print(
+      f"\n🎉 合并完成！共沉淀 {len(final_df):,} 条干净行业持仓记录（覆盖"
+      f" {final_df['MasterFundCode'].nunique()} 只基金）。"
+  )
+  print(f"💾 已保存至: {out_path}")
 
-    # 打印精简、规范的缺失清单
-    if missing_keys:
-        print(f"\n⚠️ [数据稽核警告] 在 CSMAR 原始文件中共有 {len(missing_keys)} 个合规定期报告组合未检索到数据：")
-        print(f"{'复合 Key (Composite Key)':<30} | {'基金代码':<10} | {'报告期':<12} | {'报告类型ID':<10}")
-        print("-" * 72)
-        for item in missing_keys:
-            print(f"{item['composite_key']:<30} | {item['fund_code']:<10} | {item['end_date']:<12} | {item['report_type_id']:<10}")
-        print("-" * 72)
-    else:
-        print("\n✅ [数据稽核] 太棒了！所有合规报告期的预期组合均在原始文件中完美命中，无一遗漏。")
+  return final_df
 
-    return final_df, missing_keys
-
+if __name__ == "__main__":
+  # 示例：直接全量合并（传入 target_funds=None）
+  merge_and_clean_holdings(
+      input_folder="data/raw/quantitative_market/按行业分类的股票投资组合文件154250256",
+      output_folder="data/processed",
+      output_filename="clean_all_fund_holdings.csv",
+      target_funds=None,
+      min_end_date="2025-01-01",  # 可按你实际文本覆盖的最早年份调整
+  )

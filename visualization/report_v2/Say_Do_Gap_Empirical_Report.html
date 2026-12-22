@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Say-Do Gap v2.2 实证研究阶段性汇报</title>
+<script>
+window.MathJax = {
+  tex: { inlineMath: [['$', '$'], ['\\(', '\\)']] }
+};
+</script>
+<script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+<style>
+  body { font-family: "PingFang SC", "Microsoft YaHei", serif; background: #f8fafc; color: #1e293b; line-height: 1.65; margin: 0; padding: 30px; }
+  .container { max-width: 1120px; margin: 0 auto; background: #ffffff; padding: 40px 50px; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border-radius: 8px; }
+  h1 { font-size: 24px; color: #0f172a; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; margin-bottom: 8px; }
+  .subtitle { color: #64748b; font-size: 14px; margin-bottom: 28px; }
+  h2 { font-size: 18px; color: #1e3a8a; margin-top: 32px; border-left: 4px solid #1e3a8a; padding-left: 10px; }
+  .formula-box { background: #f1f5f9; border-left: 4px solid #0f766e; padding: 14px 20px; margin: 14px 0; border-radius: 4px; font-size: 14.5px; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin: 20px 0; }
+  .kpi-card { background: #f8fafc; border: 1px solid #e2e8f0; padding: 15px; border-radius: 6px; text-align: center; }
+  .kpi-num { font-size: 22px; font-weight: bold; color: #1e3a8a; }
+  .kpi-label { font-size: 12.5px; color: #475569; margin-top: 4px; }
+  table.three-line { width: 100%; border-collapse: collapse; margin: 18px 0; font-size: 13.5px; text-align: right; }
+  table.compact-table { font-size: 11.5px; }
+  table.three-line th { border-top: 2px solid #0f172a; border-bottom: 1px solid #0f172a; padding: 10px 6px; font-weight: bold; color: #0f172a; }
+  table.three-line td { padding: 6px 6px; border: none; }
+  table.three-line tr:last-child td { border-bottom: 2px solid #0f172a; }
+  table.three-line th:first-child, table.three-line td:first-child { text-align: left; }
+  .table-note { font-size: 12px; color: #64748b; margin-top: -10px; margin-bottom: 24px; }
+  .fig-box { text-align: center; margin: 20px 0; }
+  .fig-box img { max-width: 100%; border: 1px solid #e2e8f0; border-radius: 4px; }
+  @media print {
+    @page { size: A4; margin: 12mm 12mm; }
+    body { background: #ffffff; padding: 0; }
+    .container { box-shadow: none; padding: 0; max-width: 100%; }
+    h2 { page-break-after: avoid; break-after: avoid; margin-top: 20px; }
+    .formula-box, table.three-line, .fig-box { page-break-inside: avoid; break-inside: avoid; }
+    tr { page-break-inside: avoid; break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>公募基金经理“言行不一”（Say-Do Gap）实证研究阶段性报告（v2.2）</h1>
+  <div class="subtitle">基于三维长面板（基金 × 季度 × 证监会一级行业）与大语言模型跨期语义解构</div>
+
+  <div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-num">9 只</div>
+      <div class="kpi-label">已对齐样本基金数</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-num">1,107 条</div>
+      <div class="kpi-label">3D 面板总观测值</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-num">43 / 57</div>
+      <div class="kpi-label">事后归因 / 事前展望有效信号</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-num">1.6875*</div>
+      <div class="kpi-label">选择性披露溢价 (t=1.80)</div>
+    </div>
+  </div>
+
+  <h2>一、 核心变量构造公式与时间对齐机制</h2>
+  <p>为解决定期报告文本实际披露日与季度末持仓截面（$03\text{-}31, 06\text{-}30, 09\text{-}30, 12\text{-}31$）的错位问题，本框架引入 <strong>CSMAR 定期报告真实公告日（DeclareDate）</strong> 精确计算披露滞后自然日（未更新期按法定披露期限 21/55/85 天兜底），构建以下核心度量：</p>
+  <div class="formula-box">
+    <p><strong>1. 实际持仓变动（Do 端因变量）：</strong> $\Delta \text{Weight}_{f,t,k} = W_{f,t,k} - W_{f,t-1,k}$，衡量基金 $f$ 在第 $t$ 季度对证监会一级行业 $k$ 的占净值比环比变化（百分点）。</p>
+    <p><strong>2. 同窗口报告指数衰减聚合（4D $\to$ 3D 降维）：</strong> 对于同一截止日 $t$ 内的多份报告 $r$（如二季报与半年报），按真实公告日与截止日的自然日差 $\Delta d_r = \text{DeclareDate}_r - \text{EndDate}_t$ 赋权并归一化（半衰期 $H=45$ 天）：
+    $$\text{Say}_{f,t,k} = \frac{\sum_{r \in \text{非空}} w_r \cdot S_{f,t,r,k}}{\sum_{r \in \text{非空}} w_r}, \quad w_r = \exp\left(-\frac{\ln 2}{H} \cdot \Delta d_r\right)$$</p>
+    <p><strong>3. 跨期语义拆解与预期偏差指标：</strong> 利用 LLM 将文本严格区分为事后归因 ($\text{SayPast}_{f,t,k}$) 与事前展望 ($\text{SayForward}_{f,t,k}$)，并构造跨期预期修正指标：
+    $$\text{GapExpectation}_{f,t,k} = \text{SayPast}_{f,t,k} - \text{SayForward}_{f,t-1,k}$$</p>
+  </div>
+
+  <h2>二、 实证回归模型设定</h2>
+  <div class="formula-box">
+    <p><strong>模型 (1) 事后言行一致检验（子样本）：</strong> $\Delta \text{Weight}_{f,t,k} = \alpha + \beta_1 \text{SayPast}_{f,t,k} + \gamma \mathbf{X}_{f,t} + \mu_f + \lambda_k + \delta_t + \varepsilon_{f,t,k}$<br>
+    <strong>模型 (2) 事前承诺兑现检验（跨期子样本）：</strong> $\Delta \text{Weight}_{f,t,k} = \alpha + \beta_1 \text{SayForward}_{f,t-1,k} + \gamma \mathbf{X}_{f,t} + \mu_f + \lambda_k + \delta_t + \varepsilon_{f,t,k}$<br>
+    <strong>模型 (3) 跨期预期偏差检验（子样本）：</strong> $\Delta \text{Weight}_{f,t,k} = \alpha + \beta_1 \text{GapExpectation}_{f,t,k} + \gamma \mathbf{X}_{f,t} + \mu_f + \lambda_k + \delta_t + \varepsilon_{f,t,k}$<br>
+    <strong>模型 (4) 选择性披露检验（全样本哑变量）：</strong> $\Delta \text{Weight}_{f,t,k} = \alpha + \beta_1 \text{SayPastFilled}_{f,t,k} + \beta_2 \text{PastMentioned}_{f,t,k} + \gamma \mathbf{X}_{f,t} + \mu_f + \lambda_k + \delta_t + \varepsilon_{f,t,k}$</p>
+  </div>
+
+  <h2>三、 样本与主要变量描述性统计（Table 1）</h2>
+  <table class="dataframe three-line">
+  <thead>
+    <tr style="text-align: right;">
+      <th>变量名称 (Variable)</th>
+      <th>观测数 (N)</th>
+      <th>均值 (Mean)</th>
+      <th>标准差 (SD)</th>
+      <th>25分位数 (P25)</th>
+      <th>中位数 (Median)</th>
+      <th>75分位数 (P75)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>行业持仓权重变动 ΔWeight (%)</td>
+      <td>1,107</td>
+      <td>-0.0088</td>
+      <td>2.3769</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>事后归因情绪 Say_Past (子样本)</td>
+      <td>43</td>
+      <td>0.3625</td>
+      <td>0.4520</td>
+      <td>0.2791</td>
+      <td>0.5744</td>
+      <td>0.6436</td>
+    </tr>
+    <tr>
+      <td>事前展望情绪 Say_Forward (子样本)</td>
+      <td>57</td>
+      <td>0.4299</td>
+      <td>0.3383</td>
+      <td>0.4000</td>
+      <td>0.5000</td>
+      <td>0.6000</td>
+    </tr>
+    <tr>
+      <td>滞后一期展望 Say_Forward_{t-1}</td>
+      <td>35</td>
+      <td>0.4829</td>
+      <td>0.3080</td>
+      <td>0.5000</td>
+      <td>0.6000</td>
+      <td>0.6000</td>
+    </tr>
+    <tr>
+      <td>跨期预期偏差 Gap_Expectation</td>
+      <td>16</td>
+      <td>-0.0369</td>
+      <td>0.1830</td>
+      <td>-0.1825</td>
+      <td>0.0000</td>
+      <td>0.0872</td>
+    </tr>
+    <tr>
+      <td>事后提及哑变量 Past_Mentioned</td>
+      <td>1,107</td>
+      <td>0.0388</td>
+      <td>0.1933</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>事前提及哑变量 Fwd_Mentioned</td>
+      <td>1,107</td>
+      <td>0.0515</td>
+      <td>0.2211</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>行业集中度 HHI 指数</td>
+      <td>1,107</td>
+      <td>0.4890</td>
+      <td>0.2045</td>
+      <td>0.2875</td>
+      <td>0.5156</td>
+      <td>0.6741</td>
+    </tr>
+    <tr>
+      <td>基金股票总仓位 (%)</td>
+      <td>1,107</td>
+      <td>87.9306</td>
+      <td>6.5689</td>
+      <td>82.6400</td>
+      <td>90.8000</td>
+      <td>92.5200</td>
+    </tr>
+    <tr>
+      <td>基金行业整体换手率 (%)</td>
+      <td>1,107</td>
+      <td>10.8447</td>
+      <td>5.7532</td>
+      <td>6.5250</td>
+      <td>9.6400</td>
+      <td>14.0300</td>
+    </tr>
+    <tr>
+      <td>基金规模对数 ln(TNA)</td>
+      <td>1,107</td>
+      <td>21.1386</td>
+      <td>1.4343</td>
+      <td>20.7950</td>
+      <td>21.5587</td>
+      <td>21.9071</td>
+    </tr>
+    <tr>
+      <td>滞后一期季度收益率 Lag_Return</td>
+      <td>1,107</td>
+      <td>0.0377</td>
+      <td>0.1271</td>
+      <td>-0.0382</td>
+      <td>0.0159</td>
+      <td>0.0862</td>
+    </tr>
+    <tr>
+      <td>季度净值增长率波动率 Vol</td>
+      <td>1,107</td>
+      <td>0.0140</td>
+      <td>0.0049</td>
+      <td>0.0099</td>
+      <td>0.0129</td>
+      <td>0.0163</td>
+    </tr>
+    <tr>
+      <td>季度净资金流比例 Net_Flow</td>
+      <td>1,107</td>
+      <td>-0.0492</td>
+      <td>0.3478</td>
+      <td>-0.1431</td>
+      <td>-0.0968</td>
+      <td>-0.0038</td>
+    </tr>
+    <tr>
+      <td>机构投资者持仓占比 Inst_Hold (%)</td>
+      <td>1,107</td>
+      <td>17.7617</td>
+      <td>17.6694</td>
+      <td>0.2128</td>
+      <td>18.7781</td>
+      <td>28.4144</td>
+    </tr>
+    <tr>
+      <td>基金成立年限对数 ln(1 + Age)</td>
+      <td>1,107</td>
+      <td>1.9199</td>
+      <td>0.2421</td>
+      <td>1.8160</td>
+      <td>1.9666</td>
+      <td>2.0740</td>
+    </tr>
+    <tr>
+      <td>滞后一期超额收益率 Alpha</td>
+      <td>1,107</td>
+      <td>0.0033</td>
+      <td>0.1031</td>
+      <td>-0.0554</td>
+      <td>-0.0026</td>
+      <td>0.0467</td>
+    </tr>
+    <tr>
+      <td>基金从业人员持有比例 (%)</td>
+      <td>1,107</td>
+      <td>0.1821</td>
+      <td>0.2560</td>
+      <td>0.0081</td>
+      <td>0.0424</td>
+      <td>0.2502</td>
+    </tr>
+    <tr>
+      <td>基金经理任期对数 ln(1 + Tenure)</td>
+      <td>1,107</td>
+      <td>2.0165</td>
+      <td>0.3722</td>
+      <td>1.8561</td>
+      <td>2.0094</td>
+      <td>2.4182</td>
+    </tr>
+    <tr>
+      <td>团队共管哑变量 Is_Team_Managed</td>
+      <td>1,107</td>
+      <td>0.0280</td>
+      <td>0.1651</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+  </tbody>
+</table>
+  <div class="table-note">注：子样本变量（Say_Past、Say_Forward）严格保留未提及行业为缺失值（NaN），避免零值稀释；全样本哑变量 Past_Mentioned 取 1 表示当期报告主动提及该行业，取 0 表示保持沉默。</div>
+
+  <h2>四、 基准面板回归实证结果（Table 2）</h2>
+  <table class="dataframe three-line">
+  <thead>
+    <tr style="text-align: right;">
+      <th>解释变量 / 模型设定</th>
+      <th>(1) 事后言行一致</th>
+      <th>(2) 事前承诺兑现</th>
+      <th>(3) 跨期预期偏差</th>
+      <th>(4) 选择性披露检验</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Say_Past_t (事后归因情绪)</td>
+      <td>-0.1835</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(-0.11)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Forward_{t-1} (滞后一期展望)</td>
+      <td></td>
+      <td>-0.0198</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td>(-0.01)</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Gap_Expectation (跨期预期偏差)</td>
+      <td></td>
+      <td></td>
+      <td>-5.5741</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(-1.57)</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past_Filled (全样本零填充情绪)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>0.4156</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(0.23)</td>
+    </tr>
+    <tr>
+      <td>Past_Mentioned (选择性披露哑变量)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>1.6875*</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(1.80)</td>
+    </tr>
+    <tr>
+      <td>控制变量 (Controls)</td>
+      <td>No (小样本基准)</td>
+      <td>No (小样本基准)</td>
+      <td>No (小样本基准)</td>
+      <td>Yes (12项)</td>
+    </tr>
+    <tr>
+      <td>基金固定效应 (Fund FE)</td>
+      <td>No</td>
+      <td>No</td>
+      <td>No</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>行业固定效应 (Industry FE)</td>
+      <td>No</td>
+      <td>No</td>
+      <td>No</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>时间固定效应 (Time FE)</td>
+      <td>No</td>
+      <td>No</td>
+      <td>No</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>聚类标准误 (Cluster SE)</td>
+      <td>Fund Level</td>
+      <td>Fund Level</td>
+      <td>Fund Level</td>
+      <td>Fund Level</td>
+    </tr>
+    <tr>
+      <td>覆盖基金数 (Funds)</td>
+      <td>9</td>
+      <td>8</td>
+      <td>7</td>
+      <td>9</td>
+    </tr>
+    <tr>
+      <td>观测样本量 (Observations)</td>
+      <td>43</td>
+      <td>35</td>
+      <td>16</td>
+      <td>1,107</td>
+    </tr>
+    <tr>
+      <td>拟合优度 (R-squared)</td>
+      <td>0.0002</td>
+      <td>0.0000</td>
+      <td>0.0674</td>
+      <td>0.0497</td>
+    </tr>
+    <tr>
+      <td>调整后 R² (Adj. R-squared)</td>
+      <td>-0.0242</td>
+      <td>-0.0303</td>
+      <td>0.0008</td>
+      <td>-0.0067</td>
+    </tr>
+  </tbody>
+</table>
+  <div class="table-note">注：括号内为在基金（MasterFundCode）层面聚类调整后的稳健 t 统计量；***、**、* 分别表示在 1%、5%、10% 的水平上统计显著。</div>
+
+  
+  <h2>五、 机制剖析与异质性分组检验（Table 3）</h2>
+  <table class="dataframe three-line compact-table">
+  <thead>
+    <tr style="text-align: right;">
+      <th>解释变量 / 机制分组</th>
+      <th>(1) 事前展望战略披露(全样本)</th>
+      <th>(2) 机构监督强(高机构占比)</th>
+      <th>(3) 机构监督弱(散户主导)</th>
+      <th>(4) 前期业绩领先组</th>
+      <th>(5) 前期业绩落后组</th>
+      <th>(6) 资深经理组(任期长)</th>
+      <th>(7) 新锐经理组(职业担忧强)</th>
+      <th>(8) 高自购利益绑定组</th>
+      <th>(9) 低自购组</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Say_Forward_Filled (事前展望情绪)</td>
+      <td>1.4822</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(1.47)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Fwd_Mentioned (事前提及哑变量)</td>
+      <td>0.319</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(0.59)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past_Filled (事后归因情绪)</td>
+      <td></td>
+      <td>-1.9688</td>
+      <td>3.3799**</td>
+      <td>-1.5581</td>
+      <td>2.6781</td>
+      <td>1.2755</td>
+      <td>-0.1400</td>
+      <td>-1.3282</td>
+      <td>4.8960***</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td>(-0.69)</td>
+      <td>(2.55)</td>
+      <td>(-0.33)</td>
+      <td>(1.28)</td>
+      <td>(0.93)</td>
+      <td>(-0.05)</td>
+      <td>(-0.58)</td>
+      <td>(3.37)</td>
+    </tr>
+    <tr>
+      <td>Past_Mentioned (选择性披露哑变量)</td>
+      <td></td>
+      <td>1.3308</td>
+      <td>2.6228**</td>
+      <td>3.6291</td>
+      <td>-0.2577</td>
+      <td>0.1296</td>
+      <td>3.3001**</td>
+      <td>2.1672</td>
+      <td>1.5702***</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td>(0.93)</td>
+      <td>(2.45)</td>
+      <td>(1.31)</td>
+      <td>(-0.14)</td>
+      <td>(0.25)</td>
+      <td>(2.50)</td>
+      <td>(1.31)</td>
+      <td>(2.69)</td>
+    </tr>
+    <tr>
+      <td>控制变量与三重固定效应</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>覆盖基金数 (Funds)</td>
+      <td>9</td>
+      <td>6</td>
+      <td>7</td>
+      <td>9</td>
+      <td>9</td>
+      <td>6</td>
+      <td>5</td>
+      <td>5</td>
+      <td>4</td>
+    </tr>
+    <tr>
+      <td>观测样本量 (Observations)</td>
+      <td>1,107</td>
+      <td>555</td>
+      <td>552</td>
+      <td>566</td>
+      <td>541</td>
+      <td>559</td>
+      <td>548</td>
+      <td>607</td>
+      <td>500</td>
+    </tr>
+    <tr>
+      <td>拟合优度 (R-squared)</td>
+      <td>0.0405</td>
+      <td>0.0412</td>
+      <td>0.1437</td>
+      <td>0.0769</td>
+      <td>0.0818</td>
+      <td>0.0451</td>
+      <td>0.0813</td>
+      <td>0.0339</td>
+      <td>0.1980</td>
+    </tr>
+  </tbody>
+</table>
+  <div class="table-note">注：列 (1) 检验事前展望的战略性披露倾向；列 (2)-(3) 按机构持仓占比中位数划分外部监督强度；列 (4)-(5) 按滞后一期业绩中位数划分业绩压力；列 (6)-(7) 按基金经理平均任期中位数划分职业生涯担忧程度；列 (8)-(9) 按基金从业人员自购比例中位数划分内部人利益绑定强度。</div>
+
+
+  <h2>六、 核心实证机制可视化</h2>
+  <div class="fig-box">
+    <img src="say_do_empirical_figures.png" alt="Say-Do Gap 核心实证机制双联图">
+  </div>
+</div>
+</body>
+</html>
