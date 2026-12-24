@@ -97,7 +97,7 @@ class PanelAssembler:
     panel["fwd_mentioned"] = panel["say_forward_score"].notna().astype(int)
     panel["say_fwd_filled"] = panel["say_forward_score"].fillna(0.0)
 
-    # 6. 严格按 [MasterFundCode, Industry] 时序排序，构造跨期滞后/前置变量（校验连续季度）
+    # 6. 严格按 [MasterFundCode, Industry] 时序排序，构造跨期滞后/前置及一阶差分变量（校验连续季度）
     panel = panel.sort_values(by=["MasterFundCode", "Industry", "EndDate"]).reset_index(drop=True)
     panel["q_idx"] = self._quarter_index(panel["EndDate"])
 
@@ -115,6 +115,15 @@ class PanelAssembler:
     panel["say_fwd_filled_lag1"] = np.where(
         is_consecutive_prev, grp["say_fwd_filled"].shift(1), np.nan
     )
+
+    # (b) 连续季度情绪边际一阶差分 Delta Say_t（校验连续季度防断档跨期）
+    panel["Delta_Say_Past"] = np.where(
+        is_consecutive_prev, grp["say_past_filled"].diff(1), np.nan
+    )
+    panel["Delta_Say_Forward"] = np.where(
+        is_consecutive_prev, grp["say_fwd_filled"].diff(1), np.nan
+    )
+
 
     # (b) 下一期实际调仓 Weight_Change_{t+1}（用于检验 t 期展望对 t+1 期调仓的预测力，必须满足 next_q_idx - q_idx == 1）
     next_q_idx = grp["q_idx"].shift(-1)

@@ -16,6 +16,12 @@ CORE_VARIABLES = {
     "Gap_Expectation": "跨期预期偏差 Gap_Expectation",
     "past_mentioned": "事后提及哑变量 Past_Mentioned",
     "fwd_mentioned": "事前提及哑变量 Fwd_Mentioned",
+    "Delta_Say_Past": "事后情绪边际变动 ΔSay_Past",
+    "Delta_Say_Forward": "事前展望情绪边际变动 ΔSay_Forward",
+    "Market_Quarter_Return": "市场季度平均收益率 (%)",
+    "Bear_Dummy": "熊市周期哑变量 Bear_Dummy",
+
+
 }
 
 # 2. 原始中文字段到合法回归公式标识符的自动映射（防 patsy 公式报错）
@@ -41,13 +47,22 @@ CONTROL_VARIABLES_REGISTRY = {
     "Manager_Tenure": ("基金经理任期对数 ln(1 + Tenure)", True),
     "Is_Team_Managed": ("团队共管哑变量 Is_Team_Managed", True),
 }
-
 # 4. 异质性分组变量注册表：键名 = 面板中的列名，值 = (分组测试前缀, 高组名称, 低组名称)
 HETEROGENEITY_SPLIT_REGISTRY = {
     "Inst_Hold": ("E2_机构监督", "机构监督强(高机构占比)", "机构监督弱(散户主导)"),
     "Lag_Return": ("E3_业绩压力", "前期业绩领先组", "前期业绩落后组"),
     "Manager_Tenure": ("E4_经理任期", "资深经理组(任期长)", "新锐经理组(职业担忧强)"),
     "Insiders_Hold": ("E5_内部人绑定", "高自购利益绑定组", "低自购组"),
+    "Is_Bull_Market": ("E6_牛熊周期", "牛市上涨期(Bull)", "熊市下跌期(Bear)"),
+}
+
+# 5. 交乘项（交互效应）调节变量注册表
+INTERACTION_MODIFIERS_REGISTRY = {
+    "Low_Inst_Dummy": ("I2_机构监督交乘", "Low_Inst (散户主导)"),
+    "Low_Return_Dummy": ("I3_业绩压力交乘", "Low_Return (前期业绩落后)"),
+    "Junior_Mgr_Dummy": ("I4_经理任期交乘", "Junior_Mgr (新锐经理)"),
+    "Low_Insiders_Dummy": ("I5_内部人绑定交乘", "Low_Insiders (低自购绑定)"),
+    "Bear_Dummy": ("I6_牛熊周期交乘", "Bear_Dummy (熊市下跌期)"),
 }
 
 

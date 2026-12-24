@@ -16,7 +16,7 @@ plt.rcParams["axes.unicode_minus"] = False
 # ============================================================
 # 📌 全局单点版本号配置（以后升级版本只需修改此处 1 个变量）
 # ============================================================
-REPORT_VERSION = "v2.2"
+REPORT_VERSION = "v2.3"
 
 
 class AcademicReportGenerator:
@@ -32,12 +32,14 @@ class AcademicReportGenerator:
       panel_csv: str = "data/processed/final_regression_panel_3d.csv",
       reg_summary_csv: str = "data/processed/regression_results/regression_results_summary.csv",
       het_summary_csv: str = "data/processed/regression_results/heterogeneity_mechanism_summary.csv",
+      inter_summary_csv: str = "data/processed/regression_results/interaction_effects_summary.csv",
       output_dir: str = "visualization/report_v2",
       version: str = REPORT_VERSION,
   ):
     self.panel_csv = panel_csv
     self.reg_summary_csv = reg_summary_csv
     self.het_summary_csv = het_summary_csv
+    self.inter_summary_csv = inter_summary_csv
     self.output_dir = output_dir
     self.version = version
     os.makedirs(self.output_dir, exist_ok=True)
@@ -140,15 +142,18 @@ class AcademicReportGenerator:
     if het_df is None or het_df.empty:
       return pd.DataFrame()
 
-    # 清洗列标题（去掉前缀如 E2_机构监督a_，保留简洁分组名并加上编号）
+    # 只剥离首个前缀（如 E1a_ / E2_机构监督a_），保留完整括号与核心命名
     col_titles = []
     for idx, spec in enumerate(het_df["Specification"], 1):
-      clean_name = str(spec).split("_")[-1] if "_" in str(spec) else str(spec)
+      s = str(spec)
+      clean_name = s.split("_")[-1] if not s.startswith("E1") else s.split("_", 1)[-1]
       col_titles.append(f"({idx}) {clean_name}")
 
     var_display_map = [
-        ("say_forward_filled", "Say_Forward_Filled (事前展望情绪)"),
+        ("say_fwd_filled", "Say_Fwd_Filled (事前展望情绪)"),
         ("fwd_mentioned", "Fwd_Mentioned (事前提及哑变量)"),
+        ("Delta_Say_Past", "ΔSay_Past_t (事后情绪边际变动)"),
+        ("Delta_Say_Forward", "ΔSay_Forward_t (事前展望边际变动)"),
         ("say_past_filled", "Say_Past_Filled (事后归因情绪)"),
         ("past_mentioned", "Past_Mentioned (选择性披露哑变量)"),
     ]
@@ -188,6 +193,70 @@ class AcademicReportGenerator:
       rows.append(m_row)
 
     return pd.DataFrame(rows)
+
+  def build_interaction_table(self, inter_df: pd.DataFrame) -> pd.DataFrame:
+    """自动将调节变量交乘项汇总表转置为标准学术纵向三线表（Table 4）"""
+    if inter_df is None or inter_df.empty:
+      return pd.DataFrame()
+
+    col_titles = []
+    for idx, spec in enumerate(inter_df["Specification"], 1):
+      s = str(spec)
+      clean_name = s.split("_")[-1] if "_" in s else s
+      col_titles.append(f"({idx}) {clean_name}")
+
+    var_specs = [
+        ("say_past_filled", "Say_Past_Filled (主效应：事后情绪)"),
+        ("past_mentioned", "Past_Mentioned (主效应：选择性披露)"),
+        ("Say_x_Low_Inst_Dummy", "Say_Past × Low_Inst (散户主导交乘)"),
+        ("Ment_x_Low_Inst_Dummy", "Mentioned × Low_Inst (散户披露交乘)"),
+        ("Say_x_Low_Return_Dummy", "Say_Past × Low_Return (业绩落后交乘)"),
+        ("Ment_x_Low_Return_Dummy", "Mentioned × Low_Return (业绩披露交乘)"),
+        ("Say_x_Junior_Mgr_Dummy", "Say_Past × Junior_Mgr (新锐经理交乘)"),
+        ("Ment_x_Junior_Mgr_Dummy", "Mentioned × Junior_Mgr (新锐披露交乘)"),
+        ("Say_x_Low_Insiders_Dummy", "Say_Past × Low_Insiders (低自购交乘)"),
+        ("Ment_x_Low_Insiders_Dummy", "Mentioned × Low_Insiders (低自购披露交乘)"),
+        ("Say_x_Bear_Dummy", "Say_Past × Bear_Dummy (熊市压力交乘)"),
+        ("Ment_x_Bear_Dummy", "Mentioned × Bear_Dummy (熊市披露交乘)"),
+    ]
+
+    rows = []
+    for var_prefix, display_name in var_specs:
+      coef_row = {"解释变量 / 交互项": display_name}
+      t_row = {"解释变量 / 交互项": ""}
+      has_any_val = False
+
+      for idx, col_title in enumerate(col_titles):
+        r = inter_df.iloc[idx]
+        coef_val = r.get(f"{var_prefix}_Coef", np.nan)
+        t_val = r.get(f"{var_prefix}_t", np.nan)
+        if pd.notna(coef_val) and str(coef_val) != "nan":
+          coef_row[col_title] = str(coef_val)
+          t_row[col_title] = str(t_val) if pd.notna(t_val) else ""
+          has_any_val = True
+        else:
+          coef_row[col_title] = ""
+          t_row[col_title] = ""
+
+      if has_any_val:
+        rows.append(coef_row)
+        rows.append(t_row)
+
+    meta_specs = [
+        ("调节变量主效应与控制变量", lambda r: "Yes" if "Controls" in str(r.get("FE_Mode", "")) else "Baseline"),
+        ("三重固定效应 (Fund/Ind/Time)", lambda r: "Yes"),
+        ("覆盖基金数 (Funds)", lambda r: f"{int(r['N_Funds'])}"),
+        ("观测样本量 (Observations)", lambda r: f"{int(r['N_Obs']):,}"),
+        ("拟合优度 (R-squared)", lambda r: f"{float(r['R2']):.4f}"),
+    ]
+    for label, extractor in meta_specs:
+      m_row = {"解释变量 / 交互项": label}
+      for idx, col_title in enumerate(col_titles):
+        m_row[col_title] = extractor(inter_df.iloc[idx])
+      rows.append(m_row)
+
+    return pd.DataFrame(rows)
+
 
   def generate_academic_figures(self, df: pd.DataFrame) -> str:
     """绘制高清学术双联图"""
@@ -309,8 +378,26 @@ class AcademicReportGenerator:
         het_section_html = f"""
   <h2>五、 机制剖析与异质性分组检验（Table 3）</h2>
   {het_table_df.to_html(index=False, classes="three-line compact-table", border=0)}
-  <div class="table-note">注：列 (1) 检验事前展望的战略性披露倾向；列 (2)-(3) 按机构持仓占比中位数划分外部监督强度；列 (4)-(5) 按滞后一期业绩中位数划分业绩压力；列 (6)-(7) 按基金经理平均任期中位数划分职业生涯担忧程度；列 (8)-(9) 按基金从业人员自购比例中位数划分内部人利益绑定强度。</div>
+  <div class="table-note">注：列 (1)-(2) 检验事前展望对当期及下期调仓的战略性披露倾向；列 (3)-(4) 检验连续季度情绪边际一阶差分效应；列 (5)-(6) 按机构持仓占比中位数划分外部监督强度；列 (7)-(8) 按滞后一期业绩中位数划分业绩压力；列 (9)-(10) 按基金经理平均任期中位数划分职业生涯担忧程度；列 (11)-(12) 按基金从业人员自购比例中位数划分内部人利益绑定强度；列 (13)-(14) 按市场季度平均收益率正负划分牛市与熊市周期。</div>
+
+  """
+
+    inter_section_html = ""
+    if os.path.exists(self.inter_summary_csv):
+      df_inter = pd.read_csv(self.inter_summary_csv)
+      inter_table_df = self.build_interaction_table(df_inter)
+      if not inter_table_df.empty:
+        inter_table_df.to_csv(
+            os.path.join(self.output_dir, "table4_interaction_three_line.csv"),
+            index=False,
+            encoding="utf-8-sig",
+        )
+        inter_section_html = f"""
+  <h2>六、 调节效应与交乘项稳健性检验（Table 4）</h2>
+  {inter_table_df.to_html(index=False, classes="three-line compact-table", border=0)}
+  <div class="table-note">注：列 (1)-(5) 分别引入散户主导（Low_Inst）、前期业绩落后（Low_Return）、新锐经理（Junior_Mgr）、低内部人自购（Low_Insiders）及熊市压力（Bear_Dummy）五个 0/1 调节哑变量及其与核心解释变量的交乘项，所有模型均控制调节变量主效应、12 项控制变量及基金、行业、时间三重固定效应。</div>
 """
+
 
     m4_coef = "N/A"
     m4_t = ""
@@ -417,7 +504,12 @@ window.MathJax = {{
 
   {het_section_html}
 
-  <h2>六、 核心实证机制可视化</h2>
+  {inter_section_html}
+
+
+
+
+  <h2>七、 核心实证机制可视化</h2>
   <div class="fig-box">
     <img src="{fig_filename}" alt="Say-Do Gap 核心实证机制双联图">
   </div>

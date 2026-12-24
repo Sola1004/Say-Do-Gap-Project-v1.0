@@ -3,10 +3,10 @@ import warnings
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
-
 from config.variables_registry import (
     COLUMN_RENAME_MAP,
     HETEROGENEITY_SPLIT_REGISTRY,
+    INTERACTION_MODIFIERS_REGISTRY,
     get_active_control_cols,
 )
 
@@ -125,31 +125,136 @@ class HeterogeneityMechanismRunner:
         print("🔬 启动 v2.2 异质性与战略性披露机制扩展检验")
         print("==================================================")
 
+        # ext_results = []
+        # # 1. 事前展望战略性隐蔽误导检验 (Fwd_Mentioned + Say_Forward_Filled)
+        # if "say_forward_filled" in df.columns and "fwd_mentioned" in df.columns:
+        #     ext_results.append(
+        #         self._fit_ols_cluster(
+        #             df=df,
+        #             model_label="E1_事前展望战略披露(全样本)",
+        #             y_col=y_col,
+        #             x_vars=["say_forward_filled", "fwd_mentioned"],
+        #             control_vars=avail_ctrl,
+        #         )
+        #     )
+
+        # if "Delta_Say_Past" in df.columns:
+        #     ext_results.append(
+        #         self._fit_ols_cluster(
+        #             df=df,
+        #             model_label="E1b_事后情绪边际变动(Delta_Say_Past)",
+        #             y_col=y_col,
+        #             x_vars=["Delta_Say_Past"],
+        #             control_vars=avail_ctrl,
+        #         )
+        #     )
+        # if "Delta_Say_Forward" in df.columns:
+        #     ext_results.append(
+        #         self._fit_ols_cluster(
+        #             df=df,
+        #             model_label="E1c_事前展望边际变动(Delta_Say_Forward)",
+        #             y_col=y_col,
+        #             x_vars=["Delta_Say_Forward"],
+        #             control_vars=avail_ctrl,
+        #         )
+        #     )
+
         ext_results = []
 
-        # 1. 事前展望战略性隐蔽误导检验 (Fwd_Mentioned + Say_Forward_Filled)
-        if "say_forward_filled" in df.columns and "fwd_mentioned" in df.columns:
+        # 1a. 事前展望战略披露检验 (当期调仓 Weight_Change_t ~ Say_Forward_t + Fwd_Mentioned_t)
+        fwd_col = "say_fwd_filled" if "say_fwd_filled" in df.columns else "say_forward_filled"
+        if fwd_col in df.columns and "fwd_mentioned" in df.columns:
             ext_results.append(
                 self._fit_ols_cluster(
                     df=df,
-                    model_label="E1_事前展望战略披露(全样本)",
+                    model_label="E1a_事前展望战略披露(当期Do_t)",
                     y_col=y_col,
-                    x_vars=["say_forward_filled", "fwd_mentioned"],
+                    x_vars=[fwd_col, "fwd_mentioned"],
+                    control_vars=avail_ctrl,
+                )
+            )
+            # 1b. 事前展望预测下期调仓 (Say_Forward_t -> Do_{t+1})
+            if "weight_change_lead1" in df.columns:
+                ext_results.append(
+                    self._fit_ols_cluster(
+                        df=df,
+                        model_label="E1b_事前展望预测下期(Do_t+1)",
+                        y_col="weight_change_lead1",
+                        x_vars=[fwd_col, "fwd_mentioned"],
+                        control_vars=avail_ctrl,
+                    )
+                )
+
+        # 1c & 1d. 连续季度情绪边际一阶差分检验 (Delta Say_t -> Do_t)
+        if "Delta_Say_Past" in df.columns:
+            ext_results.append(
+                self._fit_ols_cluster(
+                    df=df,
+                    model_label="E1c_事后情绪边际变动(Delta_Say_Past)",
+                    y_col=y_col,
+                    x_vars=["Delta_Say_Past"],
+                    control_vars=avail_ctrl,
+                )
+            )
+        if "Delta_Say_Forward" in df.columns:
+            ext_results.append(
+                self._fit_ols_cluster(
+                    df=df,
+                    model_label="E1d_事前展望边际变动(Delta_Say_Forward)",
+                    y_col=y_col,
+                    x_vars=["Delta_Say_Forward"],
                     control_vars=avail_ctrl,
                 )
             )
 
-        # 2. 遍历全局注册表中的所有异质性分组变量（自动跳过尚未清洗的列）
+
+        # # 2. 遍历全局注册表中的所有异质性分组变量（自动跳过尚未清洗的列）
+        # for split_col, (prefix, high_label, low_label) in HETEROGENEITY_SPLIT_REGISTRY.items():
+        #     if split_col not in df.columns:
+        #         continue
+        #     valid_series = pd.to_numeric(df[split_col], errors="coerce").dropna()
+        #     if len(valid_series) < 20:
+        #         continue
+
+        #     med_val = valid_series.median()
+        #     df_high = df[pd.to_numeric(df[split_col], errors="coerce") >= med_val]
+        #     df_low = df[pd.to_numeric(df[split_col], errors="coerce") < med_val]
+
+        #     ext_results.append(
+        #         self._fit_ols_cluster(
+        #             df=df_high,
+        #             model_label=f"{prefix}a_{high_label}",
+        #             y_col=y_col,
+        #             x_vars=["say_past_filled", "past_mentioned"],
+        #             control_vars=avail_ctrl,
+        #         )
+        #     )
+        #     ext_results.append(
+        #         self._fit_ols_cluster(
+        #             df=df_low,
+        #             model_label=f"{prefix}b_{low_label}",
+        #             y_col=y_col,
+        #             x_vars=["say_past_filled", "past_mentioned"],
+        #             control_vars=avail_ctrl,
+        #         )
+        #     )
+            
+        # 2. 遍历全局注册表中的所有异质性分组变量（自动识别 0/1 哑变量或连续变量中位数切分）
         for split_col, (prefix, high_label, low_label) in HETEROGENEITY_SPLIT_REGISTRY.items():
             if split_col not in df.columns:
                 continue
-            valid_series = pd.to_numeric(df[split_col], errors="coerce").dropna()
-            if len(valid_series) < 20:
+            s_num = pd.to_numeric(df[split_col], errors="coerce")
+            if s_num.dropna().shape[0] < 20:
                 continue
 
-            med_val = valid_series.median()
-            df_high = df[pd.to_numeric(df[split_col], errors="coerce") >= med_val]
-            df_low = df[pd.to_numeric(df[split_col], errors="coerce") < med_val]
+            uniq_vals = set(s_num.dropna().unique())
+            if uniq_vals.issubset({0, 1, 0.0, 1.0}) and len(uniq_vals) == 2:
+                df_high = df[s_num == 1]
+                df_low = df[s_num == 0]
+            else:
+                med_val = s_num.median()
+                df_high = df[s_num >= med_val]
+                df_low = df[s_num < med_val]
 
             ext_results.append(
                 self._fit_ols_cluster(
@@ -170,20 +275,61 @@ class HeterogeneityMechanismRunner:
                 )
             )
 
+        # 3. 全自动交乘项（交互调节效应）检验：Weight_Change ~ Say + Mentioned + Say*Mod + Mentioned*Mod + Mod + Controls + FE
+        if "Inst_Hold" in df.columns:
+            df["Low_Inst_Dummy"] = (pd.to_numeric(df["Inst_Hold"], errors="coerce") < df["Inst_Hold"].median()).astype(int)
+        if "Lag_Return" in df.columns:
+            df["Low_Return_Dummy"] = (pd.to_numeric(df["Lag_Return"], errors="coerce") < df["Lag_Return"].median()).astype(int)
+        if "Manager_Tenure" in df.columns:
+            df["Junior_Mgr_Dummy"] = (pd.to_numeric(df["Manager_Tenure"], errors="coerce") < df["Manager_Tenure"].median()).astype(int)
+        if "Insiders_Hold" in df.columns:
+            df["Low_Insiders_Dummy"] = (pd.to_numeric(df["Insiders_Hold"], errors="coerce") < df["Insiders_Hold"].median()).astype(int)
+
+        inter_results = []
+        for mod_col, (prefix, mod_label) in INTERACTION_MODIFIERS_REGISTRY.items():
+            if mod_col not in df.columns or df[mod_col].nunique() < 2:
+                continue
+            inter_say = f"Say_x_{mod_col}"
+            inter_ment = f"Ment_x_{mod_col}"
+            df[inter_say] = df["say_past_filled"] * df[mod_col]
+            df[inter_ment] = df["past_mentioned"] * df[mod_col]
+
+            ctrl_with_mod = list(avail_ctrl) + ([mod_col] if mod_col not in avail_ctrl else [])
+            inter_results.append(
+                self._fit_ols_cluster(
+                    df=df,
+                    model_label=f"{prefix}_{mod_label}",
+                    y_col=y_col,
+                    x_vars=["say_past_filled", "past_mentioned", inter_say, inter_ment],
+                    control_vars=ctrl_with_mod,
+                )
+            )
+
         ext_df = pd.DataFrame(ext_results)
-        print("\n📊 机制与异质性扩展检验汇总表：")
+        inter_df = pd.DataFrame(inter_results)
+
+        print("\n📊 机制与异质性分组扩展检验汇总表：")
         print("-" * 95)
         print(ext_df.to_string(index=False))
         print("-" * 95)
+
+        if not inter_df.empty:
+            print("\n📊 调节变量交乘项检验汇总表（I3~I6）：")
+            print("-" * 95)
+            print(inter_df.to_string(index=False))
+            print("-" * 95)
 
         if save:
             os.makedirs(self.output_dir, exist_ok=True)
             out_csv = os.path.join(self.output_dir, "heterogeneity_mechanism_summary.csv")
             ext_df.to_csv(out_csv, index=False, encoding="utf-8-sig")
-            print(f"💾 扩展检验结果已保存至: {out_csv}")
+            print(f"💾 异质性分组结果已保存至: {out_csv}")
+            if not inter_df.empty:
+                inter_csv = os.path.join(self.output_dir, "interaction_effects_summary.csv")
+                inter_df.to_csv(inter_csv, index=False, encoding="utf-8-sig")
+                print(f"💾 交乘项检验结果已保存至: {inter_csv}")
 
         return ext_df
-
 
 if __name__ == "__main__":
     ext_runner = HeterogeneityMechanismRunner(

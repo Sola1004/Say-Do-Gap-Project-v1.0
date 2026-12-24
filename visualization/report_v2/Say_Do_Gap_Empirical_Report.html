@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Say-Do Gap v2.2 实证研究阶段性汇报</title>
+<title>Say-Do Gap v2.3 实证研究阶段性汇报</title>
 <script>
 window.MathJax = {
   tex: { inlineMath: [['$', '$'], ['\\(', '\\)']] }
@@ -41,7 +41,7 @@ window.MathJax = {
 </head>
 <body>
 <div class="container">
-  <h1>公募基金经理“言行不一”（Say-Do Gap）实证研究阶段性报告（v2.2）</h1>
+  <h1>公募基金经理“言行不一”（Say-Do Gap）实证研究阶段性报告（v2.3）</h1>
   <div class="subtitle">基于三维长面板（基金 × 季度 × 证监会一级行业）与大语言模型跨期语义解构</div>
 
   <div class="kpi-grid">
@@ -157,6 +157,42 @@ window.MathJax = {
       <td>0.0000</td>
       <td>0.0000</td>
       <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>事后情绪边际变动 ΔSay_Past</td>
+      <td>883</td>
+      <td>0.0072</td>
+      <td>0.1374</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>事前展望情绪边际变动 ΔSay_Forward</td>
+      <td>883</td>
+      <td>0.0086</td>
+      <td>0.1348</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+    </tr>
+    <tr>
+      <td>市场季度平均收益率 (%)</td>
+      <td>1,107</td>
+      <td>0.0415</td>
+      <td>0.0923</td>
+      <td>-0.0165</td>
+      <td>0.0043</td>
+      <td>0.0568</td>
+    </tr>
+    <tr>
+      <td>熊市周期哑变量 Bear_Dummy</td>
+      <td>1,107</td>
+      <td>0.4002</td>
+      <td>0.4902</td>
+      <td>0.0000</td>
+      <td>0.0000</td>
+      <td>1.0000</td>
     </tr>
     <tr>
       <td>行业集中度 HHI 指数</td>
@@ -434,21 +470,31 @@ window.MathJax = {
   <thead>
     <tr style="text-align: right;">
       <th>解释变量 / 机制分组</th>
-      <th>(1) 事前展望战略披露(全样本)</th>
-      <th>(2) 机构监督强(高机构占比)</th>
-      <th>(3) 机构监督弱(散户主导)</th>
-      <th>(4) 前期业绩领先组</th>
-      <th>(5) 前期业绩落后组</th>
-      <th>(6) 资深经理组(任期长)</th>
-      <th>(7) 新锐经理组(职业担忧强)</th>
-      <th>(8) 高自购利益绑定组</th>
-      <th>(9) 低自购组</th>
+      <th>(1) 事前展望战略披露(当期Do_t)</th>
+      <th>(2) 事前展望预测下期(Do_t+1)</th>
+      <th>(3) 事后情绪边际变动(Delta_Say_Past)</th>
+      <th>(4) 事前展望边际变动(Delta_Say_Forward)</th>
+      <th>(5) 机构监督强(高机构占比)</th>
+      <th>(6) 机构监督弱(散户主导)</th>
+      <th>(7) 前期业绩领先组</th>
+      <th>(8) 前期业绩落后组</th>
+      <th>(9) 资深经理组(任期长)</th>
+      <th>(10) 新锐经理组(职业担忧强)</th>
+      <th>(11) 高自购利益绑定组</th>
+      <th>(12) 低自购组</th>
+      <th>(13) 牛市上涨期(Bull)</th>
+      <th>(14) 熊市下跌期(Bear)</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td>Say_Forward_Filled (事前展望情绪)</td>
+      <td>Say_Fwd_Filled (事前展望情绪)</td>
       <td>1.4822</td>
+      <td>1.0156</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td></td>
@@ -461,6 +507,11 @@ window.MathJax = {
     <tr>
       <td></td>
       <td>(1.47)</td>
+      <td>(0.82)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td></td>
@@ -473,6 +524,11 @@ window.MathJax = {
     <tr>
       <td>Fwd_Mentioned (事前提及哑变量)</td>
       <td>0.319</td>
+      <td>0.2656</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td></td>
@@ -485,6 +541,79 @@ window.MathJax = {
     <tr>
       <td></td>
       <td>(0.59)</td>
+      <td>(0.92)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>ΔSay_Past_t (事后情绪边际变动)</td>
+      <td></td>
+      <td></td>
+      <td>0.4596</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(0.23)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>ΔSay_Forward_t (事前展望边际变动)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>0.75</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(0.77)</td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td></td>
@@ -497,6 +626,9 @@ window.MathJax = {
     <tr>
       <td>Say_Past_Filled (事后归因情绪)</td>
       <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
       <td>-1.9688</td>
       <td>3.3799**</td>
       <td>-1.5581</td>
@@ -505,8 +637,13 @@ window.MathJax = {
       <td>-0.1400</td>
       <td>-1.3282</td>
       <td>4.8960***</td>
+      <td>3.8218**</td>
+      <td>-4.1205</td>
     </tr>
     <tr>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td>(-0.69)</td>
@@ -517,9 +654,14 @@ window.MathJax = {
       <td>(-0.05)</td>
       <td>(-0.58)</td>
       <td>(3.37)</td>
+      <td>(2.01)</td>
+      <td>(-0.70)</td>
     </tr>
     <tr>
       <td>Past_Mentioned (选择性披露哑变量)</td>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td>1.3308</td>
       <td>2.6228**</td>
@@ -529,8 +671,13 @@ window.MathJax = {
       <td>3.3001**</td>
       <td>2.1672</td>
       <td>1.5702***</td>
+      <td>0.3675</td>
+      <td>2.9937</td>
     </tr>
     <tr>
+      <td></td>
+      <td></td>
+      <td></td>
       <td></td>
       <td></td>
       <td>(0.93)</td>
@@ -541,9 +688,16 @@ window.MathJax = {
       <td>(2.50)</td>
       <td>(1.31)</td>
       <td>(2.69)</td>
+      <td>(0.26)</td>
+      <td>(0.91)</td>
     </tr>
     <tr>
       <td>控制变量与三重固定效应</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
       <td>Yes</td>
       <td>Yes</td>
       <td>Yes</td>
@@ -557,6 +711,9 @@ window.MathJax = {
     <tr>
       <td>覆盖基金数 (Funds)</td>
       <td>9</td>
+      <td>9</td>
+      <td>9</td>
+      <td>9</td>
       <td>6</td>
       <td>7</td>
       <td>9</td>
@@ -565,10 +722,15 @@ window.MathJax = {
       <td>5</td>
       <td>5</td>
       <td>4</td>
+      <td>9</td>
+      <td>9</td>
     </tr>
     <tr>
       <td>观测样本量 (Observations)</td>
       <td>1,107</td>
+      <td>883</td>
+      <td>883</td>
+      <td>883</td>
       <td>555</td>
       <td>552</td>
       <td>566</td>
@@ -577,10 +739,15 @@ window.MathJax = {
       <td>548</td>
       <td>607</td>
       <td>500</td>
+      <td>664</td>
+      <td>443</td>
     </tr>
     <tr>
       <td>拟合优度 (R-squared)</td>
       <td>0.0405</td>
+      <td>0.0399</td>
+      <td>0.0365</td>
+      <td>0.0374</td>
       <td>0.0412</td>
       <td>0.1437</td>
       <td>0.0769</td>
@@ -589,13 +756,270 @@ window.MathJax = {
       <td>0.0813</td>
       <td>0.0339</td>
       <td>0.1980</td>
+      <td>0.1879</td>
+      <td>0.1148</td>
     </tr>
   </tbody>
 </table>
-  <div class="table-note">注：列 (1) 检验事前展望的战略性披露倾向；列 (2)-(3) 按机构持仓占比中位数划分外部监督强度；列 (4)-(5) 按滞后一期业绩中位数划分业绩压力；列 (6)-(7) 按基金经理平均任期中位数划分职业生涯担忧程度；列 (8)-(9) 按基金从业人员自购比例中位数划分内部人利益绑定强度。</div>
+  <div class="table-note">注：列 (1)-(2) 检验事前展望对当期及下期调仓的战略性披露倾向；列 (3)-(4) 检验连续季度情绪边际一阶差分效应；列 (5)-(6) 按机构持仓占比中位数划分外部监督强度；列 (7)-(8) 按滞后一期业绩中位数划分业绩压力；列 (9)-(10) 按基金经理平均任期中位数划分职业生涯担忧程度；列 (11)-(12) 按基金从业人员自购比例中位数划分内部人利益绑定强度；列 (13)-(14) 按市场季度平均收益率正负划分牛市与熊市周期。</div>
+
+  
+
+  
+  <h2>六、 调节效应与交乘项稳健性检验（Table 4）</h2>
+  <table class="dataframe three-line compact-table">
+  <thead>
+    <tr style="text-align: right;">
+      <th>解释变量 / 交互项</th>
+      <th>(1) Inst (散户主导)</th>
+      <th>(2) Return (前期业绩落后)</th>
+      <th>(3) Mgr (新锐经理)</th>
+      <th>(4) Insiders (低自购绑定)</th>
+      <th>(5) Dummy (熊市下跌期)</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Say_Past_Filled (主效应：事后情绪)</td>
+      <td>-1.4694</td>
+      <td>-1.5629</td>
+      <td>1.2182</td>
+      <td>-1.1016</td>
+      <td>2.9611*</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(-0.63)</td>
+      <td>(-0.35)</td>
+      <td>(0.93)</td>
+      <td>(-0.53)</td>
+      <td>(1.76)</td>
+    </tr>
+    <tr>
+      <td>Past_Mentioned (主效应：选择性披露)</td>
+      <td>1.4708</td>
+      <td>3.1891</td>
+      <td>0.6029</td>
+      <td>2.1798</td>
+      <td>-0.1333</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(1.37)</td>
+      <td>(1.25)</td>
+      <td>(1.10)</td>
+      <td>(1.61)</td>
+      <td>(-0.11)</td>
+    </tr>
+    <tr>
+      <td>Say_Past × Low_Inst (散户主导交乘)</td>
+      <td>4.3662*</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(1.73)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Mentioned × Low_Inst (散户披露交乘)</td>
+      <td>0.789</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td>(0.63)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past × Low_Return (业绩落后交乘)</td>
+      <td></td>
+      <td>4.4014</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td>(0.69)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Mentioned × Low_Return (业绩披露交乘)</td>
+      <td></td>
+      <td>-3.0601</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td>(-0.85)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past × Junior_Mgr (新锐经理交乘)</td>
+      <td></td>
+      <td></td>
+      <td>-1.5139</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(-0.54)</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Mentioned × Junior_Mgr (新锐披露交乘)</td>
+      <td></td>
+      <td></td>
+      <td>2.1579**</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(2.13)</td>
+      <td></td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past × Low_Insiders (低自购交乘)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>4.9709**</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(2.08)</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Mentioned × Low_Insiders (低自购披露交乘)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>-0.894</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(-0.71)</td>
+      <td></td>
+    </tr>
+    <tr>
+      <td>Say_Past × Bear_Dummy (熊市压力交乘)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>-5.7048</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(-0.88)</td>
+    </tr>
+    <tr>
+      <td>Mentioned × Bear_Dummy (熊市披露交乘)</td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>4.0897</td>
+    </tr>
+    <tr>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td></td>
+      <td>(1.06)</td>
+    </tr>
+    <tr>
+      <td>调节变量主效应与控制变量</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>三重固定效应 (Fund/Ind/Time)</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+      <td>Yes</td>
+    </tr>
+    <tr>
+      <td>覆盖基金数 (Funds)</td>
+      <td>9</td>
+      <td>9</td>
+      <td>9</td>
+      <td>9</td>
+      <td>9</td>
+    </tr>
+    <tr>
+      <td>观测样本量 (Observations)</td>
+      <td>1,107</td>
+      <td>1,107</td>
+      <td>1,107</td>
+      <td>1,107</td>
+      <td>1,107</td>
+    </tr>
+    <tr>
+      <td>拟合优度 (R-squared)</td>
+      <td>0.0647</td>
+      <td>0.0594</td>
+      <td>0.0547</td>
+      <td>0.0572</td>
+      <td>0.0666</td>
+    </tr>
+  </tbody>
+</table>
+  <div class="table-note">注：列 (1)-(5) 分别引入散户主导（Low_Inst）、前期业绩落后（Low_Return）、新锐经理（Junior_Mgr）、低内部人自购（Low_Insiders）及熊市压力（Bear_Dummy）五个 0/1 调节哑变量及其与核心解释变量的交乘项，所有模型均控制调节变量主效应、12 项控制变量及基金、行业、时间三重固定效应。</div>
 
 
-  <h2>六、 核心实证机制可视化</h2>
+
+
+
+  <h2>七、 核心实证机制可视化</h2>
   <div class="fig-box">
     <img src="say_do_empirical_figures.png" alt="Say-Do Gap 核心实证机制双联图">
   </div>

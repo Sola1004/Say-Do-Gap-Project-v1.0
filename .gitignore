@@ -21,3 +21,4 @@ data/processed/clean_all_fund_holdings.csv
 raw_data_catalog.txt
 *copy*
 config/data/
+config/settings.py
