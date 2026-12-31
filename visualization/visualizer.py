@@ -27,61 +27,74 @@ class SayDoLeaderboardRenderer:
         self.universe_xlsx = universe_xlsx
         self.output_html = output_html
         os.makedirs(os.path.dirname(self.output_html), exist_ok=True)
+    def _load_fund_names(self) -> dict[str, str]:
+        """独立函数 1：从主动权益名录表提取真实证券简称 (MasterFundCode -> 证券简称)"""
+        name_map = {}
+        if not os.path.exists(self.universe_xlsx):
+            return name_map
+        try:
+            df_u = pd.read_excel(self.universe_xlsx, dtype=str, engine="openpyxl")
+            if "master_code" in df_u.columns and "证券简称" in df_u.columns:
+                df_u = df_u.dropna(subset=["master_code", "证券简称"]).copy()
+                df_u["MasterFundCode"] = (
+                    df_u["master_code"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
+                )
+                if "证券代码" in df_u.columns:
+                    df_u["is_main"] = (df_u["证券代码"].str[:6] == df_u["MasterFundCode"]).astype(int)
+                    df_u = df_u.sort_values(["MasterFundCode", "is_main"], ascending=[True, False])
+                for _, r in df_u.drop_duplicates("MasterFundCode").iterrows():
+                    fname = str(r["证券简称"]).strip()
+                    if fname and fname != "nan":
+                        name_map[r["MasterFundCode"]] = fname
+        except Exception as e:
+            print(f"⚠️ 读取基金简称警告: {e}")
+        return name_map
 
-    def _load_fund_meta_map(self) -> dict:
-        """从本地 CSMAR 主体信息表、份额类别表与基金经理表自动提取真实基金简称与经理姓名"""
+    def _load_fund_managers(self) -> dict[str, str]:
+        """独立函数 2：联合读取两个 CSMAR 基金经理分卷，提取在任或最近一任经理姓名"""
         import glob
-        meta = {}
-
-        # 1. 自动扫描主体信息表与份额类别表提取真实基金简称
-        for sub_dir in ["基金主体信息表154404889", "基金份额类别信息表154343939"]:
-            folder = os.path.join("data/raw/quantitative_market", sub_dir)
-            if not os.path.exists(folder):
+        mgr_dirs = [
+            "data/raw/quantitative_market/基金经理文件152958757",
+            "data/raw/quantitative_market/基金经理文件154310962",
+        ]
+        dfs = []
+        for d in mgr_dirs:
+            if not os.path.exists(d):
                 continue
-            for fp in sorted(glob.glob(os.path.join(folder, "*.csv"))):
-                try:
-                    df_info = pd.read_csv(fp, dtype=str, low_memory=False)
-                    if "MasterFundCode" not in df_info.columns:
-                        continue
-                    name_col = next((c for c in ["ShortName", "FundShortName", "FullName", "FundName"] if c in df_info.columns), None)
-                    if not name_col:
-                        continue
-                    df_info = df_info.dropna(subset=["MasterFundCode", name_col]).copy()
-                    df_info["MasterFundCode"] = df_info["MasterFundCode"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
-                    # 优先取主份额行 (Symbol == MasterFundCode) 以获得最干净的主基金简称
-                    if "Symbol" in df_info.columns:
-                        df_info["Symbol"] = df_info["Symbol"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
-                        df_info["is_main"] = (df_info["Symbol"] == df_info["MasterFundCode"]).astype(int)
-                        df_info = df_info.sort_values(["MasterFundCode", "is_main"], ascending=[True, False])
-                    for _, r in df_info.drop_duplicates("MasterFundCode").iterrows():
-                        code = r["MasterFundCode"]
-                        fname = str(r[name_col]).strip()
-                        if fname and fname != "nan" and code not in meta:
-                            meta[code] = {"fund_name": fname, "manager": "主动权益团队"}
-                except Exception:
-                    continue
-
-        # 2. 提取在任或最近一任基金经理姓名
-        mgr_dir = "data/raw/quantitative_market/基金经理文件152958757"
-        if os.path.exists(mgr_dir):
-            dfs = []
-            for fp in sorted(glob.glob(os.path.join(mgr_dir, "*.csv"))):
+            for fp in sorted(glob.glob(os.path.join(d, "*.csv"))):
                 try:
                     dfs.append(pd.read_csv(fp, usecols=["MasterFundCode", "FullName", "ServiceEndDate"], dtype=str))
                 except Exception:
                     continue
-            if dfs:
-                df_m = pd.concat(dfs, ignore_index=True).dropna(subset=["MasterFundCode", "FullName"])
-                df_m["MasterFundCode"] = df_m["MasterFundCode"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
-                df_m["is_active"] = df_m["ServiceEndDate"].isna().astype(int)
-                df_m = df_m.sort_values(["MasterFundCode", "is_active", "ServiceEndDate"], ascending=[True, False, False])
-                for code, grp in df_m.groupby("MasterFundCode"):
-                    mgr_names = "、".join(grp["FullName"].dropna().unique()[:2])
-                    if code not in meta:
-                        meta[code] = {"fund_name": f"基金{code}", "manager": mgr_names}
-                    else:
-                        meta[code]["manager"] = mgr_names
-        return meta
+        if not dfs:
+            return {}
+
+        df_m = pd.concat(dfs, ignore_index=True).dropna(subset=["MasterFundCode", "FullName"]).copy()
+        df_m["MasterFundCode"] = (
+            df_m["MasterFundCode"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
+        )
+        df_m["is_active"] = df_m["ServiceEndDate"].isna().astype(int)
+        df_m = (
+            df_m.sort_values(["MasterFundCode", "is_active", "ServiceEndDate"], ascending=[True, False, False])
+            .drop_duplicates(subset=["MasterFundCode", "FullName"], keep="first")
+        )
+        return {
+            code: "、".join(grp["FullName"].dropna().unique()[:2])
+            for code, grp in df_m.groupby("MasterFundCode")
+        }
+
+    def _load_fund_meta_map(self) -> dict:
+        """汇总基金简称与基金经理字典"""
+        name_map = self._load_fund_names()
+        mgr_map = self._load_fund_managers()
+        all_codes = set(name_map.keys()) | set(mgr_map.keys())
+        return {
+            code: {
+                "fund_name": name_map.get(code, f"基金{code}"),
+                "manager": mgr_map.get(code, "主动权益团队"),
+            }
+            for code in all_codes
+        }
 
     def _summarize_fund_rankings(self) -> pd.DataFrame:
         if not os.path.exists(self.panel_csv):
