@@ -11,11 +11,11 @@ if project_root not in sys.path:
 
 class SayDoLeaderboardRenderer:
     """
-    v2.6 公募基金经理个人“言行一致性”全市场红黑榜生成器（严格按真实任期归因，零错配）：
+    v2.7 公募基金经理个人“言行一致性”全市场红黑榜生成器（百分制言行一致分数版：分数越高越知行合一）：
     1. 将每只基金每一期的 Say-Do Gap 精确匹配到【报告截止日 EndDate 当期真实在任的基金经理】
        （严格校验 ServiceStartDate <= EndDate <= ServiceEndDate），绝不让现任经理为前任背锅；
-    2. 按【基金经理个人】维度聚合其职业生涯管理过的所有基金、所有任期内的重仓加权背离度；
-    3. 置顶展示【基金经理言行背离黑榜 TOP 15】与【知行合一红榜 TOP 15】，输出独立网页。
+    2. 按【基金经理个人】维度聚合其职业生涯管理过的所有基金、所有任期内的重仓加权背离度，并映射为 0–100 分【言行一致分】；
+    3. 展示【知行合一红榜 TOP 15（高分典范）】与【言行背离黑榜 TOP 15（低分预警）】，输出独立网页。
     """
 
     def __init__(
@@ -121,7 +121,7 @@ class SayDoLeaderboardRenderer:
         fund_period = fund_period.merge(period_worst, on=["MasterFundCode", "EndDate"], how="left")
         fund_period["report_dt"] = pd.to_datetime(fund_period["EndDate"])
 
-        # 2. 精确按【报告期末 report_dt 处于任职区间 [start_dt, end_dt]】匹配责任基金经理（绝不冤枉前任/现任）
+        # 2. 精确按【报告期末 report_dt 处于任职区间 [start_dt, end_dt]】匹配责任基金经理
         tenures = self._load_manager_tenures()
         if tenures.empty:
             return pd.DataFrame()
@@ -139,7 +139,7 @@ class SayDoLeaderboardRenderer:
             ["FullName", "MasterFundCode", "FundShortName", "EndDate", "Industry", "say_forward_lag1", "Active_Weight_Change"],
         ].set_index("FullName")
 
-        # 4. 按【基金经理个人 FullName】聚合其全部真实任期加权得分
+        # 4. 按【基金经理个人 FullName】聚合其全部真实任期加权得分（转化为百分制言行一致分：100分=绝对知行合一）
         mgr_agg = matched.groupby("FullName", as_index=False).agg(
             Company=("FundCompanyName", "last"),
             w_gap_sum=("w_gap_sum", "sum"),
@@ -148,13 +148,14 @@ class SayDoLeaderboardRenderer:
             n_funds=("MasterFundCode", "nunique"),
         )
         mgr_agg["Weighted_Gap"] = mgr_agg["w_gap_sum"] / mgr_agg["fw_sum"]
-        mgr_agg["Gap_Index_100"] = 100.0 * np.tanh(mgr_agg["Weighted_Gap"] / 2.0)
+        mgr_agg["Consistency_Score"] = 100.0 * (1.0 - np.tanh(mgr_agg["Weighted_Gap"] / 2.0))
 
         # 过滤至少累计管理满 4 个基金-季度的基金经理，保证个人画像稳健
         mgr_agg = mgr_agg[mgr_agg["n_fund_quarters"] >= 4].copy()
         mgr_agg = mgr_agg.merge(mgr_worst, on="FullName", how="left")
 
-        return mgr_agg.sort_values("Weighted_Gap", ascending=False).reset_index(drop=True)
+        # 按言行一致分数从高到低排序（高分=红榜第一，低分=黑榜垫底）
+        return mgr_agg.sort_values("Consistency_Score", ascending=False).reset_index(drop=True)
 
     @staticmethod
     def _build_table_rows(df_slice: pd.DataFrame, is_black_list: bool = True) -> str:
@@ -162,7 +163,7 @@ class SayDoLeaderboardRenderer:
         for rank, (_, r) in enumerate(df_slice.iterrows(), 1):
             mgr = r["FullName"]
             comp = r["Company"]
-            idx_score = float(r["Gap_Index_100"])
+            score_val = float(r["Consistency_Score"])
             n_fq = int(r["n_fund_quarters"])
             n_f = int(r["n_funds"])
             w_code = str(r.get("MasterFundCode", ""))
@@ -194,7 +195,7 @@ class SayDoLeaderboardRenderer:
                     {mgr} <span style="background:#eff6ff; color:#1d4ed8; padding:2px 7px; border-radius:4px; font-size:12px; font-weight:600; margin-left:4px;">{comp}</span>
                 </td>
                 <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: {score_color};">
-                    {idx_score:.2f} 分
+                    {score_val:.2f} 分
                 </td>
                 <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
                     {n_f} 只 / {n_fq} 季
@@ -212,8 +213,14 @@ class SayDoLeaderboardRenderer:
             print("⚠️ 暂无足够数据生成基金经理排行榜。")
             return ""
 
-        top_black = df_rank.head(15)
-        top_red = df_rank.tail(15).iloc[::-1]
+        total_mgrs = len(df_rank)
+        total_fqs = int(df_rank["n_fund_quarters"].sum())
+        avg_score = float(df_rank["Consistency_Score"].mean())
+        med_score = float(df_rank["Consistency_Score"].median())
+
+        # 分数最低的后 15 名（倒序，最低分排黑榜 TOP 1）为【言行背离黑榜】，分数最高的前 15 名为【知行合一红榜】
+        top_black = df_rank.tail(15).iloc[::-1]
+        top_red = df_rank.head(15)
 
         black_rows = self._build_table_rows(top_black, is_black_list=True)
         red_rows = self._build_table_rows(top_red, is_black_list=False)
@@ -222,41 +229,69 @@ class SayDoLeaderboardRenderer:
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Say-Do Gap 公募基金经理个人“言行一致性”红黑榜 (v2.6)</title>
+<title>Say-Do Gap 公募基金经理个人“言行一致性”全市场红黑榜 (v2.7)</title>
 <style>
   body {{ font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 28px; }}
   .container {{ max-width: 1180px; margin: 0 auto; background: #ffffff; padding: 36px 44px; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); }}
   h1 {{ font-size: 23px; margin: 0 0 6px 0; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; }}
-  .sub {{ color: #64748b; font-size: 14px; margin-bottom: 18px; }}
+  .sub {{ color: #475569; font-size: 14px; margin-bottom: 18px; }}
+  .kpi-grid {{ display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }}
+  .kpi-card {{ background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%); border: 1px solid #bfdbfe; border-radius: 8px; padding: 14px 18px; }}
+  .kpi-label {{ font-size: 12.5px; color: #475569; font-weight: 600; margin-bottom: 4px; }}
+  .kpi-val {{ font-size: 24px; font-weight: 800; color: #1e3a8a; font-family: monospace; }}
+  .kpi-unit {{ font-size: 13px; font-weight: 600; color: #3b82f6; margin-left: 3px; }}
   .formula-card {{ background:#f1f5f9; border-left:4px solid #1e3a8a; padding:12px 18px; margin-bottom:24px; border-radius:4px; font-size:13.5px; color:#334155; line-height:1.65; }}
   .section-box {{ margin-bottom: 36px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }}
   .section-header-red {{ background: #fef2f2; border-bottom: 1px solid #fecaca; padding: 16px 20px; }}
   .section-header-green {{ background: #ecfdf5; border-bottom: 1px solid #a7f3d0; padding: 16px 20px; }}
+  .count-pill {{ display: inline-block; background: #1e293b; color: #ffffff; font-size: 12.5px; font-weight: 700; padding: 3px 10px; border-radius: 999px; margin-left: 10px; vertical-align: middle; }}
   table {{ width: 100%; border-collapse: collapse; font-size: 14px; }}
   th {{ background: #f8fafc; padding: 12px 14px; text-align: left; border-bottom: 2px solid #cbd5e1; color: #334155; font-weight: 700; }}
 </style>
 </head>
 <body>
 <div class="container">
-  <h1>🏆 公募基金经理个人“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.6）</h1>
-  <div class="sub">严格按【报告截止日当期真实在任基金经理】精确归因聚合 · 已覆盖 {len(df_rank):,} 位连续管理主动权益基金经理</div>
+  <h1>🏆 公募基金经理个人“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.7）</h1>
+  <div class="sub">严格按【报告截止日当期真实在任基金经理】精确归因聚合（筛选累计管理 ≥ 4 个基金-季度样本）</div>
+
+  <div class="kpi-grid">
+    <div class="kpi-card" style="border-color:#93c5fd; background:linear-gradient(135deg, #dbeafe 0%, #eff6ff 100%);">
+      <div class="kpi-label">全市场参评基金经理总数</div>
+      <div class="kpi-val">{total_mgrs:,}<span class="kpi-unit">位</span></div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">有效任期归因样本总量</div>
+      <div class="kpi-val">{total_fqs:,}<span class="kpi-unit">基金-季</span></div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">全市场言行一致均分</div>
+      <div class="kpi-val">{avg_score:.2f}<span class="kpi-unit">/ 100 分</span></div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">全市场言行一致中位数</div>
+      <div class="kpi-val">{med_score:.2f}<span class="kpi-unit">/ 100 分</span></div>
+    </div>
+  </div>
 
   <div class="formula-card">
-    <b>📐 任期精确归因与百分制定义（0–100 分制）：</b>
-    先将每只基金每期报告的行业背离度 <code>Gap<sub>i,j,t</sub> = |Z(Say_Forward<sub>i,j,t-1</sub>) - Z(Active_Do<sub>i,j,t</sub>)|</code> 严格匹配至<b>该报告期真实在任的基金经理名下</b>（杜绝前后任错配），按该基金经理名下全部产品重仓权重加权汇总后，通过单调保序映射 <code>Index = 100 × tanh(Weighted_Gap / 2)</code> 转化为 <b>0–100 分（理论满分 100 分，分数越高代表个人“唱多出货/战略隐蔽”特征越显著，越接近 0 代表知行合一）</b>。
+    <b>📐 任期精确归因与百分制言行一致分定义（0–100 分制）：</b>
+    先将每只基金每期报告的行业背离度 <code>Gap<sub>i,j,t</sub> = |Z(Say_Forward<sub>i,j,t-1</sub>) - Z(Active_Do<sub>i,j,t</sub>)|</code> 严格匹配至<b>该报告期真实在任的基金经理名下</b>（杜绝前后任错配），按该基金经理名下全部产品重仓权重加权汇总后，通过单调映射 <code>Score = 100 × [1 - tanh(Weighted_Gap / 2)]</code> 转化为 <b>0–100 分言行一致分（理论满分 100 分，分数越高代表越“知行合一/诚实守信”，分数越低代表“唱多出货/战略隐蔽”特征越显著）</b>。
   </div>
 
   <div class="section-box">
     <div class="section-header-red">
-      <h2 style="margin:0; font-size:18px; color:#b91c1c;">🔥 基金经理言行背离黑榜 TOP 15（个人任期内战略性隐蔽 / 唱多出货最显著）</h2>
-      <p style="margin:4px 0 0 0; font-size:13px; color:#7f1d1d;">按基金经理个人真实管理任期内的重仓加权背离指数降序排列</p>
+      <h2 style="margin:0; font-size:18px; color:#b91c1c;">
+        🔥 基金经理言行背离黑榜 TOP 15（低分预警 · 唱多出货/战略隐蔽最显著）
+        <span class="count-pill">全市场 {total_mgrs:,} 位参评经理中垫底 15 名</span>
+      </h2>
+      <p style="margin:6px 0 0 0; font-size:13px; color:#7f1d1d;">按基金经理个人真实管理任期内的重仓加权言行一致分升序排列（分数越低背离越剧烈）</p>
     </div>
     <table>
       <thead>
         <tr>
           <th style="width:90px; text-align:center;">排名</th>
           <th style="width:230px;">基金经理 / 所属公司</th>
-          <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
+          <th style="width:140px; text-align:center;">言行一致分 (0-100)</th>
           <th style="width:120px; text-align:center;">在管规模(产品/季)</th>
           <th>个人真实任期内最典型战略背离切片</th>
         </tr>
@@ -267,15 +302,18 @@ class SayDoLeaderboardRenderer:
 
   <div class="section-box">
     <div class="section-header-green">
-      <h2 style="margin:0; font-size:18px; color:#047857;">💎 基金经理知行合一红榜 TOP 15（个人任期内言行高度一致典范）</h2>
-      <p style="margin:4px 0 0 0; font-size:13px; color:#065f46;">按基金经理个人真实管理任期内的重仓加权背离指数升序排列</p>
+      <h2 style="margin:0; font-size:18px; color:#047857;">
+        💎 基金经理知行合一红榜 TOP 15（高分典范 · 任期内言行高度一致）
+        <span class="count-pill">全市场 {total_mgrs:,} 位参评经理中前 15 名</span>
+      </h2>
+      <p style="margin:6px 0 0 0; font-size:13px; color:#065f46;">按基金经理个人真实管理任期内的重仓加权言行一致分降序排列</p>
     </div>
     <table>
       <thead>
         <tr>
           <th style="width:90px; text-align:center;">排名</th>
           <th style="width:230px;">基金经理 / 所属公司</th>
-          <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
+          <th style="width:140px; text-align:center;">言行一致分 (0-100)</th>
           <th style="width:120px; text-align:center;">在管规模(产品/季)</th>
           <th>个人长期配置特征摘要</th>
         </tr>

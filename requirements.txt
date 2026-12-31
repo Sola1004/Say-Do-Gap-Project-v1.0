@@ -12,3 +12,4 @@ nbformat
 openpyxl
 statsmodels
 threading
+pyfixest

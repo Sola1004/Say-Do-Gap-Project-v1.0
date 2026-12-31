@@ -16,7 +16,7 @@ plt.rcParams["axes.unicode_minus"] = False
 # ============================================================
 # 📌 全局单点版本号配置（以后升级版本只需修改此处 1 个变量）
 # ============================================================
-REPORT_VERSION = "v2.5"
+REPORT_VERSION = "v2.6"
 
 
 class AcademicReportGenerator:
@@ -323,27 +323,31 @@ class AcademicReportGenerator:
     return pd.DataFrame(rows)
 
   def generate_academic_figures(self, df: pd.DataFrame) -> str:
-    """绘制高清学术双联图"""
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5.2), dpi=300)
+    """绘制高清学术双联图（图A采用基点bps高精度展示，图B采用Binscatter+二次非线性拟合）"""
+    fig, axes = plt.subplots(1, 2, figsize=(13.5, 5.4), dpi=300)
     fig.patch.set_facecolor("white")
 
+    # ---------------- 图 A：选择性披露效应（转为基点 bps，1% = 100 bps，消除 0.00% 视觉扁平） ----------------
     ax1 = axes[0]
-    grp = df.groupby("past_mentioned")["Weight_Change_Pct"].agg(["mean", "sem", "count"]).reset_index()
+    sub_a = df.dropna(subset=["past_mentioned", "Weight_Change_Pct"]).copy()
+    sub_a["Weight_Change_Bps"] = pd.to_numeric(sub_a["Weight_Change_Pct"], errors="coerce") * 100.0
+    grp = sub_a.groupby("past_mentioned")["Weight_Change_Bps"].agg(["mean", "sem", "count"]).reset_index()
+
     labels = ["保持沉默未提及\n(Past_Mentioned = 0)", "报告中明确提及\n(Past_Mentioned = 1)"]
     means = [
         grp.loc[grp["past_mentioned"] == i, "mean"].values[0]
         if i in grp["past_mentioned"].values
-        else 0
+        else 0.0
         for i in [0, 1]
     ]
     sems = [
         grp.loc[grp["past_mentioned"] == i, "sem"].values[0]
         if i in grp["past_mentioned"].values
-        else 0
+        else 0.0
         for i in [0, 1]
     ]
     counts = [
-        grp.loc[grp["past_mentioned"] == i, "count"].values[0]
+        int(grp.loc[grp["past_mentioned"] == i, "count"].values[0])
         if i in grp["past_mentioned"].values
         else 0
         for i in [0, 1]
@@ -352,53 +356,93 @@ class AcademicReportGenerator:
     bars = ax1.bar(
         labels,
         means,
-        yerr=sems,
+        yerr=[1.96 * s for s in sems],
         capsize=6,
-        width=0.45,
+        width=0.42,
         color=["#94a3b8", "#1e3a8a"],
         edgecolor="#1e293b",
         linewidth=0.8,
-        alpha=0.9,
+        alpha=0.92,
     )
     ax1.axhline(0, color="#64748b", linestyle="--", linewidth=0.9)
-    ax1.set_ylabel("行业持仓权重环比变动均值 ΔWeight (%)", fontsize=10.5, fontweight="bold")
+    ax1.set_ylabel("行业持仓权重环比变动均值 ΔWeight (bps)", fontsize=10.5, fontweight="bold")
     ax1.set_title("图 A：选择性披露效应（提及 vs 沉默的调仓差异）", fontsize=11.5, fontweight="bold", pad=12)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
 
+    span = max([abs(m) + 1.96 * s for m, s in zip(means, sems)] + [0.5])
+    pad_offset = span * 0.08
     for bar, m, s, c in zip(bars, means, sems, counts):
+      ci = 1.96 * s
       if m >= 0:
-        y_pos = m + s + 0.08
+        y_pos = m + ci + pad_offset
         va_align = "bottom"
       else:
-        y_pos = m - s - 0.08
+        y_pos = m - ci - pad_offset
         va_align = "top"
       ax1.text(
           bar.get_x() + bar.get_width() / 2,
           y_pos,
-          f"{m:+.2f}%\n(N={c})",
+          f"{m:+.2f} bps\n(N={c:,})",
           ha="center",
           va=va_align,
           fontsize=9.5,
           fontweight="bold",
       )
 
-    y_min = min([m - s for m, s in zip(means, sems)]) - 0.45
-    y_max = max([m + s for m, s in zip(means, sems)]) + 0.45
+    y_min = min([m - 1.96 * s for m, s in zip(means, sems)]) - span * 0.35
+    y_max = max([m + 1.96 * s for m, s in zip(means, sems)]) + span * 0.35
     ax1.set_ylim(y_min, y_max)
 
+    # ---------------- 图 B：跨期预期偏差与调仓的非线性 Binscatter + 二次拟合 ----------------
     ax2 = axes[1]
     sub_gap = df.dropna(subset=["Gap_Expectation", "Weight_Change_Pct"]).copy()
-    if len(sub_gap) >= 2:
-      ax2.scatter(
-          sub_gap["Gap_Expectation"], sub_gap["Weight_Change_Pct"],
-          color="#0f766e", s=65, alpha=0.85, edgecolors="white", linewidth=0.8, label="观测样本点"
+    if len(sub_gap) >= 10:
+      x_vals = pd.to_numeric(sub_gap["Gap_Expectation"], errors="coerce")
+      y_vals = pd.to_numeric(sub_gap["Weight_Change_Pct"], errors="coerce")
+      valid_mask = x_vals.notna() & y_vals.notna()
+      x_vals, y_vals = x_vals[valid_mask], y_vals[valid_mask]
+
+      if len(x_vals) > 15000:
+        sample_idx = np.random.RandomState(42).choice(len(x_vals), 15000, replace=False)
+        ax2.scatter(
+            x_vals.iloc[sample_idx], y_vals.iloc[sample_idx],
+            color="#0f766e", s=14, alpha=0.14, edgecolors="none", label="原始样本分布包络"
+        )
+      else:
+        ax2.scatter(
+            x_vals, y_vals,
+            color="#0f766e", s=18, alpha=0.18, edgecolors="none", label="原始样本分布包络"
+        )
+
+      z2 = np.polyfit(x_vals, y_vals, 2)
+      p2 = np.poly1d(z2)
+      x_line = np.linspace(x_vals.min(), x_vals.max(), 200)
+      ax2.plot(
+          x_line, p2(x_line),
+          color="#dc2626", linestyle="-", linewidth=2.2,
+          label=f"二次非线性拟合 (二次项={z2[0]:+.4f})"
       )
-      z = np.polyfit(sub_gap["Gap_Expectation"], sub_gap["Weight_Change_Pct"], 1)
-      p = np.poly1d(z)
-      x_line = np.linspace(sub_gap["Gap_Expectation"].min() - 0.1, sub_gap["Gap_Expectation"].max() + 0.1, 50)
-      ax2.plot(x_line, p(x_line), color="#dc2626", linestyle="-", linewidth=1.8, label=f"OLS 拟合线 (斜率={z[0]:.2f})")
-      ax2.legend(frameon=False, fontsize=9.5)
+
+      try:
+        sub_bin = pd.DataFrame({"x": x_vals, "y": y_vals})
+        sub_bin["bin"] = pd.qcut(sub_bin["x"], q=18, duplicates="drop")
+        bin_stats = sub_bin.groupby("bin", observed=True).agg(
+            x_mean=("x", "mean"),
+            y_mean=("y", "mean"),
+            y_sem=("y", "sem"),
+        ).dropna()
+        ax2.errorbar(
+            bin_stats["x_mean"], bin_stats["y_mean"],
+            yerr=1.96 * bin_stats["y_sem"],
+            fmt="o", color="#1e3a8a", ecolor="#3b82f6",
+            elinewidth=1.3, capsize=3, markersize=5.5, zorder=5,
+            label="分箱均值 (Binscatter ±95%CI)"
+        )
+      except Exception:
+        pass
+
+      ax2.legend(frameon=True, facecolor="white", framealpha=0.88, fontsize=8.5, loc="upper right")
     else:
       ax2.text(0.5, 0.5, "跨期双期重叠样本扩充中...", ha="center", va="center", transform=ax2.transAxes)
 
@@ -406,7 +450,7 @@ class AcademicReportGenerator:
     ax2.axvline(0, color="#64748b", linestyle="--", linewidth=0.8)
     ax2.set_xlabel("跨期预期偏差 Gap_Expectation = Say_Past_t - Say_Forward_{t-1}", fontsize=10, fontweight="bold")
     ax2.set_ylabel("当期行业权重变动 ΔWeight_t (%)", fontsize=10.5, fontweight="bold")
-    ax2.set_title("图 B：跨期预期修正与实际调仓方向关系", fontsize=11.5, fontweight="bold", pad=12)
+    ax2.set_title("图 B：跨期预期修正与实际调仓的非线性关系", fontsize=11.5, fontweight="bold", pad=12)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
 
@@ -415,6 +459,7 @@ class AcademicReportGenerator:
     plt.savefig(fig_path, dpi=300)
     plt.close(fig)
     return fig_path
+
 
   def generate_html_report(self) -> str:
     """生成完整图文网页学术报告（含 Table 1、Table 2、Table 3 异质性检验及机制图）"""
@@ -493,13 +538,57 @@ class AcademicReportGenerator:
   <h3>Panel B：事后归因诚实偏离度（Past Gap）五分位组合绩效</h3>
   {df_bt_past.to_html(index=False, classes="three-line compact-table", border=0)}
 """
+    bt_section_html = ""
+    if os.path.exists(self.bt_promise_csv):
+      df_bt_prom = pd.read_csv(self.bt_promise_csv)
+      prom_eq_img = (
+          '<div style="text-align:center; margin:16px 0 26px 0;"><img src="backtest_nav_promise_equal.png" '
+          'style="max-width:96%; border:1px solid #e2e8f0; border-radius:6px;"/></div>'
+          if os.path.exists(os.path.join(self.output_dir, "backtest_nav_promise_equal.png"))
+          else ""
+      )
+
+      # Panel B: 事前承诺背离（规模加权 value）
+      prom_val_csv = self.bt_promise_csv.replace("promise_equal", "promise_value")
+      prom_val_html = ""
+      if os.path.exists(prom_val_csv):
+        df_bt_val = pd.read_csv(prom_val_csv)
+        prom_val_img = (
+            '<div style="text-align:center; margin:16px 0 26px 0;"><img src="backtest_nav_promise_value.png" '
+            'style="max-width:96%; border:1px solid #e2e8f0; border-radius:6px;"/></div>'
+            if os.path.exists(os.path.join(self.output_dir, "backtest_nav_promise_value.png"))
+            else ""
+        )
+        prom_val_html = f"""
+  <h3>Panel B：事前承诺背离度 · 规模加权组合绩效（Promise Gap · Value-Weighted）</h3>
+  {df_bt_val.to_html(index=False, classes="three-line compact-table", border=0)}
+  {prom_val_img}
+"""
+
+      # Panel C: 事后归因诚实偏离（等权 equal）
+      past_table_html = ""
+      if os.path.exists(self.bt_past_csv):
+        df_bt_past = pd.read_csv(self.bt_past_csv)
+        past_img = (
+            '<div style="text-align:center; margin:16px 0 20px 0;"><img src="backtest_nav_past_equal.png" '
+            'style="max-width:96%; border:1px solid #e2e8f0; border-radius:6px;"/></div>'
+            if os.path.exists(os.path.join(self.output_dir, "backtest_nav_past_equal.png"))
+            else ""
+        )
+        past_table_html = f"""
+  <h3>Panel C：事后归因诚实偏离度 · 等权组合绩效（Past Gap · Equal-Weighted）</h3>
+  {df_bt_past.to_html(index=False, classes="three-line compact-table", border=0)}
+  {past_img}
+"""
+
       bt_section_html = f"""
-  <h2>八、 经济实战检验：基于 Say-Do Gap 的五分位量化组合回测（Table 6）</h2>
-  <h3>Panel A：事前承诺背离度（$\text{{Promise Gap}} = |Z(\text{{Say\_Forward}}_{{t-1}}) - Z(\text{{Active\_Do}}_t)|$）五分位绩效</h3>
+  <h2>八、 经济实战检验：基于 Say-Do Gap 三大因子的五分位量化组合回测（Table 6）</h2>
+  <h3>Panel A：事前承诺背离度 · 等权组合绩效（Promise Gap · Equal-Weighted）</h3>
   {df_bt_prom.to_html(index=False, classes="three-line compact-table", border=0)}
-  {prom_img_html}
+  {prom_eq_img}
+  {prom_val_html}
   {past_table_html}
-  <div class="table-note">注：严格规避前视偏差，在每期定期报告法定披露截止日后的首个交易月建仓（一季报5月建仓、中报9月建仓、三季报11月建仓、年报次年4月建仓），按当期言行背离度由低到高等权划分为 Q1（言行高度一致）至 Q5（严重言行背离）五组滚动持有。</div>
+  <div class="table-note">注：严格规避前视偏差，在每期定期报告法定披露截止日后的首个交易月建仓（一季报5月建仓、中报9月建仓、三季报11月建仓、年报次年4月建仓），按当期言行背离度由低到高划分为 Q1（言行高度一致）至 Q5（严重言行背离）五组。Panel A 与 Panel B 对比验证了等权口径下的单调战略保留红利以及大规模头部基金（Panel B）在 Q4 达到超额收益峰值的倒 U 型边界效应；Panel C 进一步验证了事后归因口径的稳健性。</div>
 """
 
     m4_coef = "N/A"

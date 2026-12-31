@@ -32,3 +32,5 @@ data/external/
 .venv/
 __pycache__/
 .DS_Store
+data/processed/*.csv
+data/processed/*.csv

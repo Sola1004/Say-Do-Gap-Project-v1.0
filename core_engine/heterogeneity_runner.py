@@ -2,7 +2,7 @@ import os
 import warnings
 import numpy as np
 import pandas as pd
-import statsmodels.formula.api as smf
+import pyfixest as pf
 from config.variables_registry import (
     COLUMN_RENAME_MAP,
     HETEROGENEITY_SPLIT_REGISTRY,
@@ -14,14 +14,7 @@ warnings.filterwarnings("ignore")
 
 
 class HeterogeneityMechanismRunner:
-    """v2.2 元数据驱动的异质性与战略性披露机制检验运行器（放置于 core_engine/heterogeneity_runner.py）：
-
-    1. 机制检验 E1 [事前展望战略性误导]: Weight_Change_t ~ say_forward_filled + fwd_mentioned + Controls + FE
-       - 自动识别基金经理在未来展望中是“诚实预告”(+)、“唱多出货”(-) 还是“烟雾弹”(0)。
-    2. 异质性分组检验 [自动读取 HETEROGENEITY_SPLIT_REGISTRY]:
-       - 遍历注册表中所有已存在的分组变量（如 Inst_Hold 机构监督、Lag_Return 业绩压力，以及未来新增的经理任期等），
-         自动按样本中位数切分为高/低两组并拟合聚类稳健固定效应回归。
-    """
+    """v2.3 元数据驱动的异质性与战略性披露机制检验运行器（pyfixest 稀疏加速版）"""
 
     def __init__(
         self,
@@ -53,52 +46,56 @@ class HeterogeneityMechanismRunner:
         min_obs_for_fe: int = 80,
     ) -> dict:
         required_cols = [y_col] + x_vars + control_vars + ["MasterFundCode", "EndDate", "Industry"]
-        sub = df.dropna(subset=required_cols).copy()
+        sub = df.dropna(subset=[c for c in required_cols if c in df.columns]).copy()
         n_obs = len(sub)
         n_funds = sub["MasterFundCode"].nunique()
-
-        if n_obs < len(x_vars) + 5:
-            return {
-                "Specification": model_label,
-                "Dep_Var": y_col,
-                "N_Obs": n_obs,
-                "N_Funds": n_funds,
-                "FE_Mode": "Skipped (样本不足)",
-                "R2": np.nan,
-            }
-
-        use_fe = (n_obs >= min_obs_for_fe) and (n_funds >= 4)
-        rhs_terms = list(x_vars)
-        if use_fe:
-            rhs_terms.extend(control_vars)
-            rhs_terms.extend(["C(MasterFundCode)", "C(Industry)", "C(EndDate)"])
-            fe_mode = "Full FE + Controls"
-        else:
-            fe_mode = "Baseline OLS"
-
-        formula = f"{y_col} ~ " + " + ".join(rhs_terms)
-        if n_funds >= 2:
-            res = smf.ols(formula=formula, data=sub).fit(
-                cov_type="cluster", cov_kwds={"groups": sub["MasterFundCode"]}
-            )
-        else:
-            res = smf.ols(formula=formula, data=sub).fit(cov_type="HC1")
 
         rec = {
             "Specification": model_label,
             "Dep_Var": y_col,
             "N_Obs": n_obs,
             "N_Funds": n_funds,
-            "FE_Mode": fe_mode,
-            "R2": round(res.rsquared, 4),
+            "FE_Mode": "Skipped (样本不足)",
+            "R2": np.nan,
         }
         for x in x_vars:
-            coef = res.params.get(x, np.nan)
-            tstat = res.tvalues.get(x, np.nan)
-            pval = res.pvalues.get(x, np.nan)
-            stars = self._format_stars(pval)
-            rec[f"{x}_Coef"] = f"{coef:.4f}{stars}" if pd.notna(coef) else "NaN"
-            rec[f"{x}_t"] = f"({tstat:.2f})" if pd.notna(tstat) else ""
+            rec[f"{x}_Coef"] = np.nan
+            rec[f"{x}_t"] = ""
+
+        if n_obs < len(x_vars) + 5:
+            return rec
+
+        use_fe = (n_obs >= min_obs_for_fe) and (n_funds >= 4)
+        valid_ctrls = [c for c in control_vars if c in sub.columns and sub[c].nunique() > 1]
+        rhs_terms = list(x_vars)
+
+        if use_fe:
+            rhs_terms.extend(valid_ctrls)
+            formula = f"{y_col} ~ {' + '.join(rhs_terms)} | MasterFundCode + Industry + EndDate"
+            fe_mode = "Full FE + Controls"
+        else:
+            formula = f"{y_col} ~ {' + '.join(rhs_terms)}"
+            fe_mode = "Baseline OLS"
+
+        vcov_arg = {"CRV1": "MasterFundCode"} if n_funds >= 2 else "HC1"
+
+        try:
+            fit = pf.feols(fml=formula, data=sub, vcov=vcov_arg)
+            rec["FE_Mode"] = fe_mode
+            rec["R2"] = round(float(fit._r2), 4)
+            coef_s = fit.coef()
+            tstat_s = fit.tstat()
+            pval_s = fit.pvalue()
+            for x in x_vars:
+                coef = coef_s.get(x, np.nan)
+                tstat = tstat_s.get(x, np.nan)
+                pval = pval_s.get(x, np.nan)
+                stars = self._format_stars(pval)
+                rec[f"{x}_Coef"] = f"{coef:.4f}{stars}" if pd.notna(coef) else "NaN"
+                rec[f"{x}_t"] = f"({tstat:.2f})" if pd.notna(tstat) else ""
+        except Exception as e:
+            rec["FE_Mode"] = f"Error: {e}"
+
         return rec
 
     def run_all_extensions(self, y_col: str = "Weight_Change_Pct", save: bool = True) -> pd.DataFrame:
@@ -112,26 +109,22 @@ class HeterogeneityMechanismRunner:
         if "FundAge" in df.columns and df["FundAge"].isna().any():
             df["FundAge"] = df["FundAge"].fillna(df["FundAge"].median())
 
-        # 自动补齐全样本零填充事前展望与提及哑变量
         if "say_forward_filled" not in df.columns and "say_forward_score" in df.columns:
             df["say_forward_filled"] = df["say_forward_score"].fillna(0.0)
         if "fwd_mentioned" not in df.columns and "say_forward_score" in df.columns:
             df["fwd_mentioned"] = df["say_forward_score"].notna().astype(int)
 
-        # 全自动读取注册表控制变量
         avail_ctrl = get_active_control_cols(df.columns)
 
-        # 自动从 Wind 市场基准收益率派生牛熊市分组与熊市哑变量（0/1）
         mkt_ret_col = next((c for c in ["Bench_Ret_PG", "Bench_Ret_HS300", "Market_Quarter_Return"] if c in df.columns), None)
         if mkt_ret_col is not None:
             df["Is_Bull_Market"] = (pd.to_numeric(df[mkt_ret_col], errors="coerce") > 0).astype(int)
             df["Bear_Dummy"] = (pd.to_numeric(df[mkt_ret_col], errors="coerce") <= 0).astype(int)
 
         print("\n==================================================")
-        print("🔬 启动 v2.2 异质性与战略性披露机制扩展检验")
+        print("🔬 启动 v2.3 异质性与战略性披露机制扩展检验 (pyfixest 加速版)")
         print("==================================================")
 
-       
         ext_results = []
 
         # 1a. 事前展望战略披露检验 (当期调仓 Weight_Change_t ~ Say_Forward_t + Fwd_Mentioned_t)
@@ -180,8 +173,7 @@ class HeterogeneityMechanismRunner:
                 )
             )
 
-            
-        # 2. 遍历全局注册表中的所有异质性分组变量（自动识别 0/1 哑变量或连续变量中位数切分）
+        # 2. 遍历全局注册表中的所有异质性分组变量
         for split_col, (prefix, high_label, low_label) in HETEROGENEITY_SPLIT_REGISTRY.items():
             if split_col not in df.columns:
                 continue
@@ -217,7 +209,7 @@ class HeterogeneityMechanismRunner:
                 )
             )
 
-        # 3. 全自动交乘项（交互调节效应）检验：Weight_Change ~ Say + Mentioned + Say*Mod + Mentioned*Mod + Mod + Controls + FE
+        # 3. 全自动交乘项（交互调节效应）检验
         if "Inst_Hold" in df.columns:
             df["Low_Inst_Dummy"] = (pd.to_numeric(df["Inst_Hold"], errors="coerce") < df["Inst_Hold"].median()).astype(int)
         if "Lag_Return" in df.columns:
@@ -273,9 +265,11 @@ class HeterogeneityMechanismRunner:
 
         return ext_df
 
+
 if __name__ == "__main__":
     ext_runner = HeterogeneityMechanismRunner(
         panel_path="data/processed/final_regression_panel_3d.csv",
         output_dir="data/processed/regression_results",
     )
     ext_runner.run_all_extensions()
+

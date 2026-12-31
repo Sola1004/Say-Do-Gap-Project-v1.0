@@ -124,6 +124,9 @@ class GeminiClient(BaseLLMClient):
 
                 except Exception as e:
                     err_str = str(e)
+                    if "402" in err_str or "prepayment credits are depleted" in err_str.lower():
+                        raise RuntimeError(f"❌ [Key#{key_label}] 预付费余额已耗尽 (402)，停止重试！")
+
                     is_rate_limit = (
                         "429" in err_str
                         or "RESOURCE_EXHAUSTED" in err_str
@@ -137,8 +140,8 @@ class GeminiClient(BaseLLMClient):
 
                     if is_rate_limit:
                         print(
-                            f"⚠️ [Key#{key_label} | {current_model}] 触发 429 限流，"
-                            f"退避 {backoff_delay:.1f}s 后自动切下一个 Key..."
+                            f"⚠️ [Key#{key_label} | {current_model}] 触发 429 限流 "
+                            f"(详情: {err_str[:120]})，退避 {backoff_delay:.1f}s..."
                         )
                         time.sleep(backoff_delay)
                         backoff_delay = min(backoff_delay * 2, 16.0)

@@ -1,8 +1,11 @@
 import os
+import sys
+import warnings
 import numpy as np
 import pandas as pd
-import statsmodels.formula.api as smf
-import sys
+import pyfixest as pf
+
+warnings.filterwarnings("ignore")
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config.variables_registry import (
@@ -15,13 +18,7 @@ from right_branch.time_decay_aligner import TimeDecayAligner
 
 
 class RobustnessAndConsequenceRunner:
-    """v2.4 稳健性与经济后果检验引擎（放置于 core_engine/robustness_runner.py）：
-
-    自动执行三大类稳健性检验并输出汇总表（Table 5）：
-    1. 时间聚合口径替换（R1: 仅保留季报 quarterly_only; R2: 最新报告覆盖 latest_wins）
-    2. 交乘固定效应强化（R3: 基金 + 行业×时间 交互固定效应，吸收行业轮动冲击）
-    3. 经济后果检验（R4: 预测下一季度基金净资金流入 Net_Flow_{t+1}; R5: 预测下一季度超额业绩 Alpha_{t+1}）
-    """
+    """v2.5 稳健性与经济后果检验引擎（pyfixest 稀疏高维固定效应加速版）"""
 
     def __init__(
         self,
@@ -32,7 +29,6 @@ class RobustnessAndConsequenceRunner:
         declare_date_path: str = "data/intermediate/fund_controls_2d/factor_declare_dates.csv",
         output_dir: str = "data/processed/regression_results",
     ):
-
         self.panel_csv = panel_csv
         self.do_3d_path = do_3d_path
         self.ctrl_2d_path = ctrl_2d_path
@@ -64,12 +60,9 @@ class RobustnessAndConsequenceRunner:
         y_col: str,
         x_vars: list[str],
         control_vars: list[str],
-        fe_terms: list[str] | None = None,
+        fe_formula: str = "MasterFundCode + Industry + EndDate",
         fe_desc: str = "Fund + Ind + Time FE + Controls",
     ) -> dict:
-        if fe_terms is None:
-            fe_terms = ["C(MasterFundCode)", "C(Industry)", "C(EndDate)"]
-
         needed = ["MasterFundCode", "EndDate", "Industry", y_col] + x_vars + control_vars
         sub = df.dropna(subset=[c for c in needed if c in df.columns]).copy()
 
@@ -89,19 +82,21 @@ class RobustnessAndConsequenceRunner:
             return res
 
         valid_ctrls = [c for c in control_vars if c in sub.columns and sub[c].nunique() > 1]
-        rhs = " + ".join(x_vars + valid_ctrls + fe_terms)
-        formula = f"{y_col} ~ {rhs}"
+        rhs = " + ".join(x_vars + valid_ctrls)
+        formula = f"{y_col} ~ {rhs} | {fe_formula}" if fe_formula else f"{y_col} ~ {rhs}"
+        vcov_arg = {"CRV1": "MasterFundCode"} if res["N_Funds"] >= 2 else "HC1"
 
         try:
-            fit = smf.ols(formula=formula, data=sub).fit(
-                cov_type="cluster", cov_kwds={"groups": sub["MasterFundCode"]}
-            )
-            res["R2"] = round(float(fit.rsquared), 4)
+            fit = pf.feols(fml=formula, data=sub, vcov=vcov_arg)
+            res["R2"] = round(float(fit._r2), 4)
+            coef_s = fit.coef()
+            tstat_s = fit.tstat()
+            pval_s = fit.pvalue()
             for xv in x_vars:
-                if xv in fit.params:
-                    coef = float(fit.params[xv])
-                    tval = float(fit.tvalues[xv])
-                    pval = float(fit.pvalues[xv])
+                if xv in coef_s:
+                    coef = float(coef_s[xv])
+                    tval = float(tstat_s[xv])
+                    pval = float(pval_s[xv])
                     res[f"{xv}_Coef"] = f"{coef:.4f}{self._format_stars(pval)}"
                     res[f"{xv}_t"] = f"({tval:.2f})"
         except Exception as e:
@@ -132,12 +127,16 @@ class RobustnessAndConsequenceRunner:
 
     def run_all_robustness(self, save: bool = True) -> pd.DataFrame:
         print("\n" + "=" * 50)
-        print("🛡️ 启动 v2.4 稳健性与经济后果检验流水线 (Table 5)")
+        print("🛡️ 启动 v2.5 稳健性与经济后果检验流水线 (Table 5)")
         print("=" * 50)
 
         df_main = pd.read_csv(self.panel_csv, dtype={"MasterFundCode": str})
         df_main = df_main.rename(columns={k: v for k, v in COLUMN_RENAME_MAP.items() if k in df_main.columns})
-        y_col = "Active_Weight_Change" if "Active_Weight_Change" in df_main.columns and df_main["Active_Weight_Change"].notna().sum() > 20 else "Weight_Change_Pct"
+        y_col = (
+            "Active_Weight_Change"
+            if "Active_Weight_Change" in df_main.columns and df_main["Active_Weight_Change"].notna().sum() > 20
+            else "Weight_Change_Pct"
+        )
         avail_ctrl = get_active_control_cols(list(df_main.columns))
 
         rob_results = []
@@ -153,11 +152,11 @@ class RobustnessAndConsequenceRunner:
                     y_col=y_col,
                     x_vars=["say_past_filled", "past_mentioned"],
                     control_vars=avail_ctrl,
+                    fe_formula="MasterFundCode + Industry + EndDate",
                 )
             )
 
-        # 2. 高维交互固定效应稳健性 (R3: 基金FE + 行业×时间交互FE，吸收所有行业周期beta冲击)
-        df_main["Ind_Time_FE"] = df_main["Industry"].astype(str) + "_" + df_main["EndDate"].astype(str)
+        # 2. 高维交互固定效应稳健性 (R3: 基金FE + 行业×时间交互FE，pyfixest 原生支持 Industry^EndDate)
         rob_results.append(
             self._fit_panel_ols(
                 df=df_main,
@@ -165,12 +164,12 @@ class RobustnessAndConsequenceRunner:
                 y_col=y_col,
                 x_vars=["say_past_filled", "past_mentioned"],
                 control_vars=avail_ctrl,
-                fe_terms=["C(MasterFundCode)", "C(Ind_Time_FE)"],
+                fe_formula="MasterFundCode + Industry^EndDate",
                 fe_desc="Fund FE + Ind×Time FE + Controls",
             )
         )
 
-        # 3. 经济后果检验（基金层面 2D 聚合：检验报告吹捧/背离是否吸引下期申购并影响下期业绩）
+        # 3. 经济后果检验（基金层面 2D 聚合）
         df_2d = (
             df_main.groupby(["MasterFundCode", "EndDate"], as_index=False)
             .agg(
@@ -178,8 +177,8 @@ class RobustnessAndConsequenceRunner:
                 Mentioned_Count=("past_mentioned", "sum"),
                 Abs_Say_Do_Gap=("Weight_Change_Pct", lambda s: np.nanmean(np.abs(s))),
                 **{c: (c, "first") for c in avail_ctrl if c in df_main.columns},
-                **({ "Fund_Quarter_Return": ("Fund_Quarter_Return", "first") } if "Fund_Quarter_Return" in df_main.columns else {}),
-                **({ "Lag_Benchmark_Alpha": ("Lag_Benchmark_Alpha", "first") } if "Lag_Benchmark_Alpha" in df_main.columns else {}),
+                **({"Fund_Quarter_Return": ("Fund_Quarter_Return", "first")} if "Fund_Quarter_Return" in df_main.columns else {}),
+                **({"Lag_Benchmark_Alpha": ("Lag_Benchmark_Alpha", "first")} if "Lag_Benchmark_Alpha" in df_main.columns else {}),
             )
             .sort_values(["MasterFundCode", "EndDate"])
             .reset_index(drop=True)
@@ -198,7 +197,7 @@ class RobustnessAndConsequenceRunner:
                     y_col="Net_Flow_Lead1",
                     x_vars=["Avg_Say_Past", "Mentioned_Count"],
                     control_vars=avail_ctrl,
-                    fe_terms=["C(MasterFundCode)", "C(EndDate)"],
+                    fe_formula="MasterFundCode + EndDate",
                     fe_desc="Fund + Time FE + Controls (2D)",
                 )
             )
@@ -213,12 +212,12 @@ class RobustnessAndConsequenceRunner:
                     y_col="Return_Lead1",
                     x_vars=["Avg_Say_Past", "Mentioned_Count"],
                     control_vars=avail_ctrl,
-                    fe_terms=["C(MasterFundCode)", "C(EndDate)"],
+                    fe_formula="MasterFundCode + EndDate",
                     fe_desc="Fund + Time FE + Controls (2D)",
                 )
             )
 
-        # R6：倒 U 型非线性检验（检验“适度战略保留提升阿尔法、过度言行背离损害业绩”的最优边界假说）
+        # R6：倒 U 型非线性检验
         gap_col = "say_do_gap_promise" if "say_do_gap_promise" in df_main.columns else "say_do_gap"
         if gap_col in df_main.columns:
             df_gap = df_main.dropna(subset=[gap_col]).copy()
@@ -235,7 +234,8 @@ class RobustnessAndConsequenceRunner:
             fund_2d["Fund_Say_Do_Gap_Sq"] = fund_2d["Fund_Say_Do_Gap"] ** 2
 
             ctrl_cols_2d = [
-                c for c in ["Lead_Excess_Ret_PG", "Lead_Return", "FundSize", "Lag_Return", "Fund_Quarter_Vol", "Net_Flow", "Inst_Hold", "FundAge"]
+                c
+                for c in ["Lead_Excess_Ret_PG", "Lead_Return", "FundSize", "Lag_Return", "Fund_Quarter_Vol", "Net_Flow", "Inst_Hold", "FundAge"]
                 if c in df_main.columns
             ]
             base_2d = df_main[["MasterFundCode", "EndDate"] + ctrl_cols_2d].drop_duplicates(subset=["MasterFundCode", "EndDate"])
@@ -251,11 +251,10 @@ class RobustnessAndConsequenceRunner:
                         y_col=y_target,
                         x_vars=["Fund_Say_Do_Gap", "Fund_Say_Do_Gap_Sq"],
                         control_vars=avail_ctrl,
-                        fe_terms=["C(MasterFundCode)", "C(EndDate)"],
+                        fe_formula="MasterFundCode + EndDate",
                         fe_desc="Fund + Time FE + Controls (2D)",
                     )
                 )
-
 
         rob_df = pd.DataFrame(rob_results)
         print("\n📊 稳健性与经济后果检验汇总表 (Table 5)：")
