@@ -121,44 +121,17 @@ class HeterogeneityMechanismRunner:
         # 全自动读取注册表控制变量
         avail_ctrl = get_active_control_cols(df.columns)
 
+        # 自动从 Wind 市场基准收益率派生牛熊市分组与熊市哑变量（0/1）
+        mkt_ret_col = next((c for c in ["Bench_Ret_PG", "Bench_Ret_HS300", "Market_Quarter_Return"] if c in df.columns), None)
+        if mkt_ret_col is not None:
+            df["Is_Bull_Market"] = (pd.to_numeric(df[mkt_ret_col], errors="coerce") > 0).astype(int)
+            df["Bear_Dummy"] = (pd.to_numeric(df[mkt_ret_col], errors="coerce") <= 0).astype(int)
+
         print("\n==================================================")
         print("🔬 启动 v2.2 异质性与战略性披露机制扩展检验")
         print("==================================================")
 
-        # ext_results = []
-        # # 1. 事前展望战略性隐蔽误导检验 (Fwd_Mentioned + Say_Forward_Filled)
-        # if "say_forward_filled" in df.columns and "fwd_mentioned" in df.columns:
-        #     ext_results.append(
-        #         self._fit_ols_cluster(
-        #             df=df,
-        #             model_label="E1_事前展望战略披露(全样本)",
-        #             y_col=y_col,
-        #             x_vars=["say_forward_filled", "fwd_mentioned"],
-        #             control_vars=avail_ctrl,
-        #         )
-        #     )
-
-        # if "Delta_Say_Past" in df.columns:
-        #     ext_results.append(
-        #         self._fit_ols_cluster(
-        #             df=df,
-        #             model_label="E1b_事后情绪边际变动(Delta_Say_Past)",
-        #             y_col=y_col,
-        #             x_vars=["Delta_Say_Past"],
-        #             control_vars=avail_ctrl,
-        #         )
-        #     )
-        # if "Delta_Say_Forward" in df.columns:
-        #     ext_results.append(
-        #         self._fit_ols_cluster(
-        #             df=df,
-        #             model_label="E1c_事前展望边际变动(Delta_Say_Forward)",
-        #             y_col=y_col,
-        #             x_vars=["Delta_Say_Forward"],
-        #             control_vars=avail_ctrl,
-        #         )
-        #     )
-
+       
         ext_results = []
 
         # 1a. 事前展望战略披露检验 (当期调仓 Weight_Change_t ~ Say_Forward_t + Fwd_Mentioned_t)
@@ -207,37 +180,6 @@ class HeterogeneityMechanismRunner:
                 )
             )
 
-
-        # # 2. 遍历全局注册表中的所有异质性分组变量（自动跳过尚未清洗的列）
-        # for split_col, (prefix, high_label, low_label) in HETEROGENEITY_SPLIT_REGISTRY.items():
-        #     if split_col not in df.columns:
-        #         continue
-        #     valid_series = pd.to_numeric(df[split_col], errors="coerce").dropna()
-        #     if len(valid_series) < 20:
-        #         continue
-
-        #     med_val = valid_series.median()
-        #     df_high = df[pd.to_numeric(df[split_col], errors="coerce") >= med_val]
-        #     df_low = df[pd.to_numeric(df[split_col], errors="coerce") < med_val]
-
-        #     ext_results.append(
-        #         self._fit_ols_cluster(
-        #             df=df_high,
-        #             model_label=f"{prefix}a_{high_label}",
-        #             y_col=y_col,
-        #             x_vars=["say_past_filled", "past_mentioned"],
-        #             control_vars=avail_ctrl,
-        #         )
-        #     )
-        #     ext_results.append(
-        #         self._fit_ols_cluster(
-        #             df=df_low,
-        #             model_label=f"{prefix}b_{low_label}",
-        #             y_col=y_col,
-        #             x_vars=["say_past_filled", "past_mentioned"],
-        #             control_vars=avail_ctrl,
-        #         )
-        #     )
             
         # 2. 遍历全局注册表中的所有异质性分组变量（自动识别 0/1 哑变量或连续变量中位数切分）
         for split_col, (prefix, high_label, low_label) in HETEROGENEITY_SPLIT_REGISTRY.items():

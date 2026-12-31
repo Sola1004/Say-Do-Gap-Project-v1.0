@@ -22,3 +22,13 @@ raw_data_catalog.txt
 *copy*
 config/data/
 config/settings.py
+
+# 保护真实 API Key 与海量本地数据文件（只推核心代码与轻量报告产物）
+config/settings.py
+data/raw/
+data/intermediate/
+data/processed/
+data/external/
+.venv/
+__pycache__/
+.DS_Store

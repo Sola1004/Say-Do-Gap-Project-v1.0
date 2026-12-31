@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Say-Do Gap 全市场基金经理言行一致性排行榜 (v2.5)</title>
+<style>
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 28px; }
+  .container { max-width: 1180px; margin: 0 auto; background: #ffffff; padding: 36px 44px; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); }
+  h1 { font-size: 23px; margin: 0 0 6px 0; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; }
+  .sub { color: #64748b; font-size: 14px; margin-bottom: 28px; }
+  .section-box { margin-bottom: 36px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }
+  .section-header-red { background: #fef2f2; border-bottom: 1px solid #fecaca; padding: 16px 20px; }
+  .section-header-green { background: #ecfdf5; border-bottom: 1px solid #a7f3d0; padding: 16px 20px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { background: #f8fafc; padding: 12px 14px; text-align: left; border-bottom: 2px solid #cbd5e1; color: #334155; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>🏆 公募基金经理“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.5）</h1>
+  <div class="sub">基于大模型语义结构化提取与持仓权重剥离被动漂移算法 · 已覆盖 249 只连续披露主动权益基金</div>
+  <div style="background:#f1f5f9; border-left:4px solid #1e3a8a; padding:12px 18px; margin-bottom:24px; border-radius:4px; font-size:13.5px; color:#334155; line-height:1.6;">
+    <b>📐 指标定义与满分说明（0–100 分制）：</b>
+    先对单行业前瞻情绪与下期实际主动调仓做截面 Z-score 标准化，计算行业背离度 <code>Gap<sub>i,j,t</sub> = |Z(Say_Forward<sub>i,j,t-1</sub>) - Z(Active_Do<sub>i,j,t</sub>)|</code>；再按基金重仓权重加权汇总得到原始背离度，最后通过单调保序映射 <code>Index = 100 × tanh(Weighted_Gap / 2)</code> 转化为 <b>0–100 分（理论满分 100 分，分数越高代表“唱多出货/言行背离”越严重，越接近 0 代表知行合一）</b>。
+  </div>
+
+  <div class="section-box">
+    <div class="section-header-red">
+      <h2 style="margin:0; font-size:18px; color:#b91c1c;">🔥 言行背离黑榜 TOP 15（战略性隐蔽 / 唱多出货最显著）</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#7f1d1d;">按重仓加权事前承诺背离度降序排列，数值越高代表公开展望与下期实际主动调仓反差越大</p>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:90px; text-align:center;">排名</th>
+          <th style="width:270px;">基金代码 / 简称 / 经理</th>
+          <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
+          <th style="width:90px; text-align:center;">观测跨度</th>
+          <th>典型战略背离切片（上期展望 vs 本期主动调仓）</th>
+        </tr>
+      </thead>
+      <tbody>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #dc2626; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 1</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000423 · 前海开源事件驱动混合C <span style="color: #1d4ed8; font-weight: 600;">[王达、王霞]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    88.68 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2024-12-31 [建筑装饰]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.57%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #dc2626; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 2</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000522 · 华润元大信息传媒科技混合C <span style="color: #1d4ed8; font-weight: 600;">[李武群、刘宏毅]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    87.32 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2021-09-30 [计算机]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.29%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #dc2626; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 3</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000531 · 东吴阿尔法灵活C <span style="color: #1d4ed8; font-weight: 600;">[徐慢、丁戈]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    83.16 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2024-03-31 [电子]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.57%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 4</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000966 · 中邮核心科技创新混合 <span style="color: #1d4ed8; font-weight: 600;">[曹思]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    82.40 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2023-03-31 [电力设备]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.27%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 5</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000166 · 中海信息产业混合C <span style="color: #1d4ed8; font-weight: 600;">[姚晨曦、刘俊]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    81.94 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2021-03-31 [计算机]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 6</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000757 · 华富智慧城市灵活配置混合C <span style="color: #1d4ed8; font-weight: 600;">[王羿伟、黄星霖]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    81.16 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    28 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2025-03-31 [电子]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.37%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 7</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000714 · 诺安稳健回报混合C <span style="color: #1d4ed8; font-weight: 600;">[邓心怡、郭晓晖]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    78.67 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2023-06-30 [环保]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 8</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000354 · 长盛城镇化主题混合C <span style="color: #1d4ed8; font-weight: 600;">[代毅、乔培涛]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    71.92 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2022-03-31 [国防军工]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.59%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 9</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    001060 · 前海开源高端装备制造混合A <span style="color: #1d4ed8; font-weight: 600;">[魏淳、田维]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    70.12 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2023-06-30 [电子]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 10</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000264 · 博时内需增长灵活配置混合型C <span style="color: #1d4ed8; font-weight: 600;">[林博鸿、陈雷]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    69.77 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2024-12-31 [电力设备]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.48%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 11</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000398 · 华富灵活配置混合C <span style="color: #1d4ed8; font-weight: 600;">[朱程辉、李孝华]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    69.21 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    25 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2022-09-30 [电子]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 12</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000706 · 基金000706 <span style="color: #1d4ed8; font-weight: 600;">[闫宜乘、王高]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    68.74 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    26 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2020-12-31 [银行]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 13</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000972 · 新华万银多元策略灵活配置混合 <span style="color: #1d4ed8; font-weight: 600;">[邓岳、武磊]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    68.02 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    14 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2023-06-30 [汽车]</b>：出现显著战略调仓偏离
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 14</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000969 · 前海开源大安全混合 <span style="color: #1d4ed8; font-weight: 600;">[刘宏、董治国]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    67.39 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2020-06-30 [国防军工]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.49%</code>
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 15</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000689 · 前海开源新经济混合C <span style="color: #1d4ed8; font-weight: 600;">[崔宸龙、魏淳]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #dc2626;">
+                    66.68 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    <b>2020-06-30 [非银金融]</b>：上期展望情绪 <code>+0.80</code>，本期实际主动调仓 <code>-0.41%</code>
+                </td>
+            </tr>
+            </tbody>
+    </table>
+  </div>
+
+  <div class="section-box">
+    <div class="section-header-green">
+      <h2 style="margin:0; font-size:18px; color:#047857;">💎 知行合一红榜 TOP 15（言行高度一致典范）</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#065f46;">按重仓加权事前承诺背离度升序排列，公开展望与实际调仓方向高度契合</p>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:90px; text-align:center;">排名</th>
+          <th style="width:270px;">基金代码 / 简称 / 经理</th>
+          <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
+          <th style="width:90px; text-align:center;">观测跨度</th>
+          <th>长期配置特征摘要</th>
+        </tr>
+      </thead>
+      <tbody>
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #059669; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 1</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000251 · 工银金融地产混合C <span style="color: #1d4ed8; font-weight: 600;">[刘欣然、鄢耀]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    16.96 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #059669; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 2</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000780 · 基金000780 <span style="color: #1d4ed8; font-weight: 600;">[邱成岳、金笑非]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    20.17 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #059669; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 3</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000628 · 大成高鑫股票A <span style="color: #1d4ed8; font-weight: 600;">[刘旭、徐彦]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    22.43 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 4</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000831 · 基金000831 <span style="color: #1d4ed8; font-weight: 600;">[赵蓓、丁洋]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    22.77 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 5</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000778 · 基金000778 <span style="color: #1d4ed8; font-weight: 600;">[袁航、梁浩]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    23.38 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 6</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000220 · 富国医疗保健行业混合C <span style="color: #1d4ed8; font-weight: 600;">[孙笑悦、于洋]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    24.67 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 7</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000696 · 基金000696 <span style="color: #1d4ed8; font-weight: 600;">[赵剑、赵鹏程]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    25.73 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 8</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000339 · 长城医疗保健混合C <span style="color: #1d4ed8; font-weight: 600;">[谭小兵、陈蔚丰]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    26.17 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 9</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000523 · 国投瑞银医疗保健混合C <span style="color: #1d4ed8; font-weight: 600;">[刘泽序、吴默村]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    27.31 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 10</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000711 · 基金000711 <span style="color: #1d4ed8; font-weight: 600;">[郝淼、颜媛]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    27.69 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 11</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000824 · 基金000824 <span style="color: #1d4ed8; font-weight: 600;">[陈臣、李明阳]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    27.91 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 12</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000535 · 长盛航天海工C <span style="color: #1d4ed8; font-weight: 600;">[王柄方、王宁]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    27.93 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 13</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000021 · 基金000021 <span style="color: #1d4ed8; font-weight: 600;">[郑晓辉、刘平]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    28.20 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 14</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    001054 · 工银新金融股票A <span style="color: #1d4ed8; font-weight: 600;">[刘欣然、鄢耀]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    28.28 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            
+            <tr style="border-bottom: 1px solid #e2e8f0;">
+                <td style="padding: 12px 14px; text-align: center;">
+                    <span style="background: #64748b; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP 15</span>
+                </td>
+                <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
+                    000452 · 南方医药保健混合C <span style="color: #1d4ed8; font-weight: 600;">[蔡强、王峥娇]</span>
+                </td>
+                <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: #059669;">
+                    29.46 分
+                </td>
+                <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
+                    29 季
+                </td>
+                <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
+                    覆盖 <b>29</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移
+                </td>
+            </tr>
+            </tbody>
+    </table>
+  </div>
+</div>
+</body>
+</html>

@@ -11,3 +11,4 @@ IPython
 nbformat
 openpyxl
 statsmodels
+threading

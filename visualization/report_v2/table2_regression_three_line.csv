@@ -1,20 +1,20 @@
 ﻿解释变量 / 模型设定,(1) 事后言行一致,(2) 事前承诺兑现,(3) 跨期预期偏差,(4) 选择性披露检验
-Say_Past_t (事后归因情绪),-0.1835,,,
-,(-0.11),,,
-Say_Forward_{t-1} (滞后一期展望),,-0.0198,,
-,,(-0.01),,
-Gap_Expectation (跨期预期偏差),,,-5.5741,
-,,,(-1.57),
-Say_Past_Filled (全样本零填充情绪),,,,0.4156
-,,,,(0.23)
-Past_Mentioned (选择性披露哑变量),,,,1.6875*
-,,,,(1.80)
-控制变量 (Controls),No (小样本基准),No (小样本基准),No (小样本基准),Yes (12项)
-基金固定效应 (Fund FE),No,No,No,Yes
-行业固定效应 (Industry FE),No,No,No,Yes
-时间固定效应 (Time FE),No,No,No,Yes
+Say_Past_t (事后归因情绪),0.0373***,,,
+,(17.47),,,
+Say_Forward_{t-1} (滞后一期展望),,-0.0280***,,
+,,(-5.04),,
+Gap_Expectation (跨期预期偏差),,,0.0474***,
+,,,(6.96),
+Say_Past_Filled (全样本零填充情绪),,,,0.0318***
+,,,,(17.59)
+Past_Mentioned (选择性披露哑变量),,,,-0.0072***
+,,,,(-8.07)
+控制变量 (Controls),Yes (12项),Yes (12项),Yes (12项),Yes (12项)
+基金固定效应 (Fund FE),Yes,Yes,Yes,Yes
+行业固定效应 (Industry FE),Yes,Yes,Yes,Yes
+时间固定效应 (Time FE),Yes,Yes,Yes,Yes
 聚类标准误 (Cluster SE),Fund Level,Fund Level,Fund Level,Fund Level
-覆盖基金数 (Funds),9,8,7,9
-观测样本量 (Observations),43,35,16,"1,107"
-拟合优度 (R-squared),0.0002,0.0000,0.0674,0.0497
-调整后 R² (Adj. R-squared),-0.0242,-0.0303,0.0008,-0.0067
+覆盖基金数 (Funds),246,235,213,249
+观测样本量 (Observations),"22,105","7,267","3,398","219,015"
+拟合优度 (R-squared),0.0497,0.0498,0.1194,0.0089
+调整后 R² (Adj. R-squared),0.0362,0.0090,0.0416,0.0075

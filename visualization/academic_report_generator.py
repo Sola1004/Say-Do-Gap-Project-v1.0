@@ -16,7 +16,7 @@ plt.rcParams["axes.unicode_minus"] = False
 # ============================================================
 # 📌 全局单点版本号配置（以后升级版本只需修改此处 1 个变量）
 # ============================================================
-REPORT_VERSION = "v2.3"
+REPORT_VERSION = "v2.5"
 
 
 class AcademicReportGenerator:
@@ -33,16 +33,25 @@ class AcademicReportGenerator:
       reg_summary_csv: str = "data/processed/regression_results/regression_results_summary.csv",
       het_summary_csv: str = "data/processed/regression_results/heterogeneity_mechanism_summary.csv",
       inter_summary_csv: str = "data/processed/regression_results/interaction_effects_summary.csv",
+      rob_summary_csv: str = "data/processed/regression_results/robustness_consequence_summary.csv",
+      bt_promise_csv: str = "data/processed/backtest_results/quintile_performance_summary_promise_equal.csv",
+      bt_past_csv: str = "data/processed/backtest_results/quintile_performance_summary_past_equal.csv",
       output_dir: str = "visualization/report_v2",
       version: str = REPORT_VERSION,
+
   ):
     self.panel_csv = panel_csv
     self.reg_summary_csv = reg_summary_csv
     self.het_summary_csv = het_summary_csv
     self.inter_summary_csv = inter_summary_csv
+    self.rob_summary_csv = rob_summary_csv
+    self.bt_promise_csv = bt_promise_csv
+    self.bt_past_csv = bt_past_csv
     self.output_dir = output_dir
     self.version = version
     os.makedirs(self.output_dir, exist_ok=True)
+
+  
 
   def build_descriptive_stats(self, df: pd.DataFrame) -> pd.DataFrame:
     """自动从全局变量注册中心读取所有变量，生成学术标准描述性统计三线表"""
@@ -257,6 +266,61 @@ class AcademicReportGenerator:
 
     return pd.DataFrame(rows)
 
+  def build_robustness_table(self, rob_df: pd.DataFrame) -> pd.DataFrame:
+    """自动将稳健性与经济后果汇总表转置为标准学术纵向三线表（Table 5）"""
+    if rob_df is None or rob_df.empty:
+      return pd.DataFrame()
+
+    col_titles = []
+    for idx, spec in enumerate(rob_df["Specification"], 1):
+      s = str(spec)
+      clean_name = s.split("_", 1)[-1] if "_" in s else s
+      col_titles.append(f"({idx}) {clean_name}")
+
+    var_specs = [
+        ("say_past_filled", "Say_Past_Filled (事后情绪水平)"),
+        ("past_mentioned", "Past_Mentioned (选择性披露哑变量)"),
+        ("Avg_Say_Past", "Avg_Say_Past (基金平均事后情绪)"),
+        ("Mentioned_Count", "Mentioned_Count (报告点名行业总数)"),
+        ("Fund_Say_Do_Gap", "Fund_Say_Do_Gap (基金加权背离度)"),
+        ("Fund_Say_Do_Gap_Sq", "Fund_Say_Do_Gap² (背离度平方项)"),
+    ]
+
+    rows = []
+    for var_prefix, display_name in var_specs:
+      coef_row = {"解释变量 / 稳健性设定": display_name}
+      t_row = {"解释变量 / 稳健性设定": ""}
+      has_any_val = False
+
+      for idx, col_title in enumerate(col_titles):
+        r = rob_df.iloc[idx]
+        coef_val = r.get(f"{var_prefix}_Coef", np.nan)
+        t_val = r.get(f"{var_prefix}_t", np.nan)
+        if pd.notna(coef_val) and str(coef_val) != "nan":
+          coef_row[col_title] = str(coef_val)
+          t_row[col_title] = str(t_val) if pd.notna(t_val) else ""
+          has_any_val = True
+        else:
+          coef_row[col_title] = ""
+          t_row[col_title] = ""
+
+      if has_any_val:
+        rows.append(coef_row)
+        rows.append(t_row)
+
+    meta_specs = [
+        ("控制变量与固定效应", lambda r: str(r.get("FE_Mode", ""))),
+        ("覆盖基金数 (Funds)", lambda r: f"{int(r['N_Funds'])}"),
+        ("观测样本量 (Observations)", lambda r: f"{int(r['N_Obs']):,}"),
+        ("拟合优度 (R-squared)", lambda r: f"{float(r['R2']):.4f}"),
+    ]
+    for label, extractor in meta_specs:
+      m_row = {"解释变量 / 稳健性设定": label}
+      for idx, col_title in enumerate(col_titles):
+        m_row[col_title] = extractor(rob_df.iloc[idx])
+      rows.append(m_row)
+
+    return pd.DataFrame(rows)
 
   def generate_academic_figures(self, df: pd.DataFrame) -> str:
     """绘制高清学术双联图"""
@@ -398,6 +462,45 @@ class AcademicReportGenerator:
   <div class="table-note">注：列 (1)-(5) 分别引入散户主导（Low_Inst）、前期业绩落后（Low_Return）、新锐经理（Junior_Mgr）、低内部人自购（Low_Insiders）及熊市压力（Bear_Dummy）五个 0/1 调节哑变量及其与核心解释变量的交乘项，所有模型均控制调节变量主效应、12 项控制变量及基金、行业、时间三重固定效应。</div>
 """
 
+    rob_section_html = ""
+    if os.path.exists(self.rob_summary_csv):
+      df_rob = pd.read_csv(self.rob_summary_csv)
+      rob_table_df = self.build_robustness_table(df_rob)
+      if not rob_table_df.empty:
+        rob_table_df.to_csv(
+            os.path.join(self.output_dir, "table5_robustness_three_line.csv"),
+            index=False,
+            encoding="utf-8-sig",
+        )
+        rob_section_html = f"""
+  <h2>七、 稳健性与经济后果检验（Table 5）</h2>
+  {rob_table_df.to_html(index=False, classes="three-line compact-table", border=0)}
+  <div class="table-note">注：列 (1)-(2) 分别采用“仅保留季报（Quarterly Only）”与“最新披露覆盖（Latest Wins）”替换主回归的指数衰减加权口径；列 (3) 进一步控制“行业×时间”高维交互固定效应以吸收行业轮动冲击；列 (4)-(5) 在基金层面检验报告披露特征对下一季度资金净流入（Net_Flow_t+1）与下期基金收益率（Ret_t+1）的经济后果。</div>
+"""
+    bt_section_html = ""
+    if os.path.exists(self.bt_promise_csv):
+      df_bt_prom = pd.read_csv(self.bt_promise_csv)
+      prom_img_html = (
+          '<div style="text-align:center; margin:18px 0;"><img src="backtest_nav_promise_equal.png" '
+          'style="max-width:96%; border:1px solid #e2e8f0; border-radius:6px;"/></div>'
+          if os.path.exists(os.path.join(self.output_dir, "backtest_nav_promise_equal.png"))
+          else ""
+      )
+      past_table_html = ""
+      if os.path.exists(self.bt_past_csv):
+        df_bt_past = pd.read_csv(self.bt_past_csv)
+        past_table_html = f"""
+  <h3>Panel B：事后归因诚实偏离度（Past Gap）五分位组合绩效</h3>
+  {df_bt_past.to_html(index=False, classes="three-line compact-table", border=0)}
+"""
+      bt_section_html = f"""
+  <h2>八、 经济实战检验：基于 Say-Do Gap 的五分位量化组合回测（Table 6）</h2>
+  <h3>Panel A：事前承诺背离度（$\text{{Promise Gap}} = |Z(\text{{Say\_Forward}}_{{t-1}}) - Z(\text{{Active\_Do}}_t)|$）五分位绩效</h3>
+  {df_bt_prom.to_html(index=False, classes="three-line compact-table", border=0)}
+  {prom_img_html}
+  {past_table_html}
+  <div class="table-note">注：严格规避前视偏差，在每期定期报告法定披露截止日后的首个交易月建仓（一季报5月建仓、中报9月建仓、三季报11月建仓、年报次年4月建仓），按当期言行背离度由低到高等权划分为 Q1（言行高度一致）至 Q5（严重言行背离）五组滚动持有。</div>
+"""
 
     m4_coef = "N/A"
     m4_t = ""
@@ -455,7 +558,7 @@ window.MathJax = {{
 <body>
 <div class="container">
   <h1>公募基金经理“言行不一”（Say-Do Gap）实证研究阶段性报告（{self.version}）</h1>
-  <div class="subtitle">基于三维长面板（基金 × 季度 × 证监会一级行业）与大语言模型跨期语义解构</div>
+  <div class="subtitle">基于三维长面板（基金 × 季度 × 申万一级行业（2021版，31个行业））与大语言模型跨期语义解构</div>
 
   <div class="kpi-grid">
     <div class="kpi-card">
@@ -479,7 +582,7 @@ window.MathJax = {{
   <h2>一、 核心变量构造公式与时间对齐机制</h2>
   <p>为解决定期报告文本实际披露日与季度末持仓截面（$03\\text{{-}}31, 06\\text{{-}}30, 09\\text{{-}}30, 12\\text{{-}}31$）的错位问题，本框架引入 <strong>CSMAR 定期报告真实公告日（DeclareDate）</strong> 精确计算披露滞后自然日（未更新期按法定披露期限 21/55/85 天兜底），构建以下核心度量：</p>
   <div class="formula-box">
-    <p><strong>1. 实际持仓变动（Do 端因变量）：</strong> $\\Delta \\text{{Weight}}_{{f,t,k}} = W_{{f,t,k}} - W_{{f,t-1,k}}$，衡量基金 $f$ 在第 $t$ 季度对证监会一级行业 $k$ 的占净值比环比变化（百分点）。</p>
+    <p><strong>1. 实际持仓变动（Do 端因变量）：</strong> $\\Delta \\text{{Weight}}_{{f,t,k}} = W_{{f,t,k}} - W_{{f,t-1,k}}$，衡量基金 $f$ 在第 $t$ 季度对申万一级行业（2021版，31个行业） $k$ 的占净值比环比变化（百分点）。</p>
     <p><strong>2. 同窗口报告指数衰减聚合（4D $\\to$ 3D 降维）：</strong> 对于同一截止日 $t$ 内的多份报告 $r$（如二季报与半年报），按真实公告日与截止日的自然日差 $\\Delta d_r = \\text{{DeclareDate}}_r - \\text{{EndDate}}_t$ 赋权并归一化（半衰期 $H=45$ 天）：
     $$\\text{{Say}}_{{f,t,k}} = \\frac{{\\sum_{{r \\in \\text{{非空}}}} w_r \\cdot S_{{f,t,r,k}}}}{{\\sum_{{r \\in \\text{{非空}}}} w_r}}, \\quad w_r = \\exp\\left(-\\frac{{\\ln 2}}{{H}} \\cdot \\Delta d_r\\right)$$</p>
     <p><strong>3. 跨期语义拆解与预期偏差指标：</strong> 利用 LLM 将文本严格区分为事后归因 ($\\text{{SayPast}}_{{f,t,k}}$) 与事前展望 ($\\text{{SayForward}}_{{f,t,k}}$)，并构造跨期预期修正指标：
@@ -506,10 +609,11 @@ window.MathJax = {{
 
   {inter_section_html}
 
+  {rob_section_html}
 
+   {bt_section_html}
 
-
-  <h2>七、 核心实证机制可视化</h2>
+  <h2>九、 核心实证机制可视化</h2>
   <div class="fig-box">
     <img src="{fig_filename}" alt="Say-Do Gap 核心实证机制双联图">
   </div>

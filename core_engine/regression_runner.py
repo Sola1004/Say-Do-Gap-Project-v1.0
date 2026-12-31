@@ -214,6 +214,29 @@ class SayDoRegressionRunner:
         )
     )
 
+    # 5. Model 5：剥离被动市值漂移后的纯主动事后言行一致检验
+    if "Active_Weight_Change" in df.columns:
+      results.append(
+          self._fit_single_model(
+              df=df,
+              model_name="M5_纯主动事后一致(剔除被动漂移)",
+              y_col="Active_Weight_Change",
+              x_vars=["say_past_score"],
+              control_vars=available_controls,
+          )
+      )
+
+      # 6. Model 6：剥离被动市值漂移后的纯主动事前承诺兑现检验
+      results.append(
+          self._fit_single_model(
+              df=df,
+              model_name="M6_纯主动事前承诺(剔除被动漂移)",
+              y_col="Active_Weight_Change",
+              x_vars=["say_forward_lag1"],
+              control_vars=available_controls,
+          )
+      )
+
     summary_df = pd.DataFrame(results)
     print("\n📊 回归结果汇总表（*** p<0.01, ** p<0.05, * p<0.10）：")
     print("-" * 90)
