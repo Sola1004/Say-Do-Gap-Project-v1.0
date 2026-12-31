@@ -1,5 +1,6 @@
 import os
 import sys
+import glob
 import numpy as np
 import pandas as pd
 
@@ -8,13 +9,13 @@ project_root = os.path.dirname(current_dir)
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
-
 class SayDoLeaderboardRenderer:
     """
-    v2.5 全市场基金经理 Say-Do Gap 红黑榜与典型案例看板生成器（visualization/visualizer.py）：
-    1. 彻底脱离 Jupyter 依赖与旧版证监会分类，直接读取申万31行业最终回归面板 (final_regression_panel_3d.csv)；
-    2. 置顶呈现【言行背离黑榜 Top 15（高危漂移/唱多出货）】与【言行一致红榜 Top 15（知行合一典范）】；
-    3. 自动挂载基金代码、基金名称/经理、覆盖报告期数、平均背离度与最极端偏离行业案例，输出独立 HTML 网页。
+    v2.6 公募基金经理个人“言行一致性”全市场红黑榜生成器（严格按真实任期归因，零错配）：
+    1. 将每只基金每一期的 Say-Do Gap 精确匹配到【报告截止日 EndDate 当期真实在任的基金经理】
+       （严格校验 ServiceStartDate <= EndDate <= ServiceEndDate），绝不让现任经理为前任背锅；
+    2. 按【基金经理个人】维度聚合其职业生涯管理过的所有基金、所有任期内的重仓加权背离度；
+    3. 置顶展示【基金经理言行背离黑榜 TOP 15】与【知行合一红榜 TOP 15】，输出独立网页。
     """
 
     def __init__(
@@ -27,8 +28,9 @@ class SayDoLeaderboardRenderer:
         self.universe_xlsx = universe_xlsx
         self.output_html = output_html
         os.makedirs(os.path.dirname(self.output_html), exist_ok=True)
+
     def _load_fund_names(self) -> dict[str, str]:
-        """独立函数 1：从主动权益名录表提取真实证券简称 (MasterFundCode -> 证券简称)"""
+        """提取基金代码 -> 真实证券简称映射"""
         name_map = {}
         if not os.path.exists(self.universe_xlsx):
             return name_map
@@ -50,9 +52,8 @@ class SayDoLeaderboardRenderer:
             print(f"⚠️ 读取基金简称警告: {e}")
         return name_map
 
-    def _load_fund_managers(self) -> dict[str, str]:
-        """独立函数 2：联合读取两个 CSMAR 基金经理分卷，提取在任或最近一任经理姓名"""
-        import glob
+    def _load_manager_tenures(self) -> pd.DataFrame:
+        """合并两卷 CSMAR 基金经理任职表，构建精确的 [基金代码, 经理姓名, 任职起止日, 所属基金公司] 区间表"""
         mgr_dirs = [
             "data/raw/quantitative_market/基金经理文件152958757",
             "data/raw/quantitative_market/基金经理文件154310962",
@@ -63,40 +64,28 @@ class SayDoLeaderboardRenderer:
                 continue
             for fp in sorted(glob.glob(os.path.join(d, "*.csv"))):
                 try:
-                    dfs.append(pd.read_csv(fp, usecols=["MasterFundCode", "FullName", "ServiceEndDate"], dtype=str))
+                    dfs.append(
+                        pd.read_csv(
+                            fp,
+                            usecols=["MasterFundCode", "FullName", "FundCompanyName", "ServiceStartDate", "ServiceEndDate"],
+                            dtype=str,
+                        )
+                    )
                 except Exception:
                     continue
         if not dfs:
-            return {}
+            return pd.DataFrame()
 
-        df_m = pd.concat(dfs, ignore_index=True).dropna(subset=["MasterFundCode", "FullName"]).copy()
-        df_m["MasterFundCode"] = (
-            df_m["MasterFundCode"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
-        )
-        df_m["is_active"] = df_m["ServiceEndDate"].isna().astype(int)
-        df_m = (
-            df_m.sort_values(["MasterFundCode", "is_active", "ServiceEndDate"], ascending=[True, False, False])
-            .drop_duplicates(subset=["MasterFundCode", "FullName"], keep="first")
-        )
-        return {
-            code: "、".join(grp["FullName"].dropna().unique()[:2])
-            for code, grp in df_m.groupby("MasterFundCode")
-        }
+        df_m = pd.concat(dfs, ignore_index=True).dropna(subset=["MasterFundCode", "FullName", "ServiceStartDate"]).copy()
+        df_m["MasterFundCode"] = df_m["MasterFundCode"].str.strip().str.replace(r"\.0$", "", regex=True).str.zfill(6)
+        df_m["FullName"] = df_m["FullName"].str.strip()
+        df_m["FundCompanyName"] = df_m["FundCompanyName"].fillna("公募机构").str.replace("基金管理有限公司", "", regex=False).str.strip()
+        df_m["start_dt"] = pd.to_datetime(df_m["ServiceStartDate"].str.strip().str[:10], errors="coerce")
+        df_m["end_dt"] = pd.to_datetime(df_m["ServiceEndDate"].str.strip().str[:10], errors="coerce").fillna(pd.Timestamp("2099-12-31"))
+        df_m = df_m.dropna(subset=["start_dt"]).drop_duplicates(subset=["MasterFundCode", "FullName", "start_dt"])
+        return df_m[["MasterFundCode", "FullName", "FundCompanyName", "start_dt", "end_dt"]]
 
-    def _load_fund_meta_map(self) -> dict:
-        """汇总基金简称与基金经理字典"""
-        name_map = self._load_fund_names()
-        mgr_map = self._load_fund_managers()
-        all_codes = set(name_map.keys()) | set(mgr_map.keys())
-        return {
-            code: {
-                "fund_name": name_map.get(code, f"基金{code}"),
-                "manager": mgr_map.get(code, "主动权益团队"),
-            }
-            for code in all_codes
-        }
-
-    def _summarize_fund_rankings(self) -> pd.DataFrame:
+    def _summarize_manager_rankings(self) -> pd.DataFrame:
         if not os.path.exists(self.panel_csv):
             raise FileNotFoundError(f"❌ 未找到最终回归面板: {self.panel_csv}")
 
@@ -114,48 +103,70 @@ class SayDoLeaderboardRenderer:
         if sub.empty:
             return pd.DataFrame()
 
-        # 按持仓权重加权计算每条观测的贡献度
+        # 1. 先在 [基金 × 报告期] 层面计算单期重仓加权背离度
         w_c = pd.to_numeric(sub.get("Weight_Pct", 0.0), errors="coerce").fillna(0.0)
         w_p = pd.to_numeric(sub.get("Prev_Weight_Pct", 0.0), errors="coerce").fillna(0.0)
         sub["fw"] = w_c + w_p + 5.0
         sub["w_gap"] = sub[gap_col] * sub["fw"]
 
-        # 找出每只基金历史上背离最极端的代表性行业事件
-        idx_max = sub.groupby("MasterFundCode")[gap_col].idxmax()
-        worst_events = sub.loc[idx_max, ["MasterFundCode", "EndDate", "Industry", "say_forward_lag1", "Active_Weight_Change"]].set_index("MasterFundCode")
+        # 提取每只基金每期偏离最剧烈的行业切片
+        idx_max = sub.groupby(["MasterFundCode", "EndDate"])[gap_col].idxmax()
+        period_worst = sub.loc[idx_max, ["MasterFundCode", "EndDate", "Industry", "say_forward_lag1", "Active_Weight_Change"]]
 
-        fund_agg = sub.groupby("MasterFundCode", as_index=False).agg(
+        fund_period = sub.groupby(["MasterFundCode", "EndDate"], as_index=False).agg(
             w_gap_sum=("w_gap", "sum"),
             fw_sum=("fw", "sum"),
-            n_periods=("EndDate", "nunique"),
-            avg_past_say=("say_past_score", "mean"),
-            avg_fwd_say=("say_forward_score", "mean"),
         )
-        fund_agg["Weighted_Gap"] = fund_agg["w_gap_sum"] / fund_agg["fw_sum"]
+        fund_period["Period_Gap"] = fund_period["w_gap_sum"] / fund_period["fw_sum"]
+        fund_period = fund_period.merge(period_worst, on=["MasterFundCode", "EndDate"], how="left")
+        fund_period["report_dt"] = pd.to_datetime(fund_period["EndDate"])
 
-        # 过滤至少观测满 3 个季度的基金，确保排名稳健
-        fund_agg = fund_agg[fund_agg["n_periods"] >= 3].copy()
-        fund_agg = fund_agg.merge(worst_events, on="MasterFundCode", how="left")
+        # 2. 精确按【报告期末 report_dt 处于任职区间 [start_dt, end_dt]】匹配责任基金经理（绝不冤枉前任/现任）
+        tenures = self._load_manager_tenures()
+        if tenures.empty:
+            return pd.DataFrame()
 
-        meta_map = self._load_fund_meta_map()
-        fund_agg["FundName"] = fund_agg["MasterFundCode"].map(lambda c: meta_map.get(c, {}).get("fund_name", f"基金{c}"))
-        fund_agg["ManagerName"] = fund_agg["MasterFundCode"].map(lambda c: meta_map.get(c, {}).get("manager", "主动权益团队"))
-        fund_agg["Weighted_Gap"] = fund_agg["w_gap_sum"] / fund_agg["fw_sum"]
-        # 映射为直观的 [0, 100] 百分制言行背离指数（严格单调保序，满分 100 分）
-        fund_agg["Gap_Index_100"] = 100.0 * np.tanh(fund_agg["Weighted_Gap"] / 2.0)
+        matched = fund_period.merge(tenures, on="MasterFundCode", how="inner")
+        matched = matched[(matched["report_dt"] >= matched["start_dt"]) & (matched["report_dt"] <= matched["end_dt"])].copy()
 
-        return fund_agg.sort_values("Weighted_Gap", ascending=False).reset_index(drop=True)
+        name_map = self._load_fund_names()
+        matched["FundShortName"] = matched["MasterFundCode"].map(lambda c: name_map.get(c, f"基金{c}"))
+
+        # 3. 找出每位基金经理职业生涯中背离最极端的代表作切片
+        idx_mgr_max = matched.groupby("FullName")["Period_Gap"].idxmax()
+        mgr_worst = matched.loc[
+            idx_mgr_max,
+            ["FullName", "MasterFundCode", "FundShortName", "EndDate", "Industry", "say_forward_lag1", "Active_Weight_Change"],
+        ].set_index("FullName")
+
+        # 4. 按【基金经理个人 FullName】聚合其全部真实任期加权得分
+        mgr_agg = matched.groupby("FullName", as_index=False).agg(
+            Company=("FundCompanyName", "last"),
+            w_gap_sum=("w_gap_sum", "sum"),
+            fw_sum=("fw_sum", "sum"),
+            n_fund_quarters=("EndDate", "count"),
+            n_funds=("MasterFundCode", "nunique"),
+        )
+        mgr_agg["Weighted_Gap"] = mgr_agg["w_gap_sum"] / mgr_agg["fw_sum"]
+        mgr_agg["Gap_Index_100"] = 100.0 * np.tanh(mgr_agg["Weighted_Gap"] / 2.0)
+
+        # 过滤至少累计管理满 4 个基金-季度的基金经理，保证个人画像稳健
+        mgr_agg = mgr_agg[mgr_agg["n_fund_quarters"] >= 4].copy()
+        mgr_agg = mgr_agg.merge(mgr_worst, on="FullName", how="left")
+
+        return mgr_agg.sort_values("Weighted_Gap", ascending=False).reset_index(drop=True)
 
     @staticmethod
     def _build_table_rows(df_slice: pd.DataFrame, is_black_list: bool = True) -> str:
         rows_html = ""
         for rank, (_, r) in enumerate(df_slice.iterrows(), 1):
-            code = r["MasterFundCode"]
-            fname = r["FundName"]
-            mgr = r["ManagerName"]
-            # gap_val = float(r["Weighted_Gap"])
-            gap_val = float(r["Gap_Index_100"])
-            periods = int(r["n_periods"])
+            mgr = r["FullName"]
+            comp = r["Company"]
+            idx_score = float(r["Gap_Index_100"])
+            n_fq = int(r["n_fund_quarters"])
+            n_f = int(r["n_funds"])
+            w_code = str(r.get("MasterFundCode", ""))
+            w_fname = str(r.get("FundShortName", ""))
             w_date = str(r.get("EndDate", ""))
             w_ind = str(r.get("Industry", ""))
             fwd_s = r.get("say_forward_lag1", np.nan)
@@ -165,14 +176,14 @@ class SayDoLeaderboardRenderer:
                 badge_bg = "#dc2626" if rank <= 3 else "#64748b"
                 score_color = "#dc2626"
                 case_desc = (
-                    f"<b>{w_date} [{w_ind}]</b>：上期展望情绪 <code>{fwd_s:+.2f}</code>，本期实际主动调仓 <code>{act_do:+.2f}%</code>"
+                    f"管理 <b>{w_fname}({w_code})</b> 期间，<b>{w_date} [{w_ind}]</b> 上期展望 <code>{fwd_s:+.2f}</code>，本期主动调仓 <code>{act_do:+.2f}%</code>"
                     if pd.notna(fwd_s) and pd.notna(act_do)
-                    else f"<b>{w_date} [{w_ind}]</b>：出现显著战略调仓偏离"
+                    else f"管理 <b>{w_fname}({w_code})</b> 期间，<b>{w_date} [{w_ind}]</b> 出现显著战略调仓偏离"
                 )
             else:
                 badge_bg = "#059669" if rank <= 3 else "#64748b"
                 score_color = "#059669"
-                case_desc = f"覆盖 <b>{periods}</b> 个报告期，核心重仓行业言行高度吻合，无明显风格漂移"
+                case_desc = f"在管 <b>{n_f}</b> 只产品（共 <b>{n_fq}</b> 个任期季度），重仓行业公开展望与实际主动调仓高度契合"
 
             rows_html += f"""
             <tr style="border-bottom: 1px solid #e2e8f0;">
@@ -180,13 +191,13 @@ class SayDoLeaderboardRenderer:
                     <span style="background: {badge_bg}; color: #fff; padding: 3px 9px; border-radius: 4px; font-size: 12px; font-weight: 700;">TOP {rank}</span>
                 </td>
                 <td style="padding: 12px 14px; font-weight: 700; color: #0f172a;">
-                    {code} · {fname} <span style="color: #1d4ed8; font-weight: 600;">[{mgr}]</span>
+                    {mgr} <span style="background:#eff6ff; color:#1d4ed8; padding:2px 7px; border-radius:4px; font-size:12px; font-weight:600; margin-left:4px;">{comp}</span>
                 </td>
                 <td style="padding: 12px 14px; text-align: center; font-family: monospace; font-size: 15px; font-weight: 800; color: {score_color};">
-                    {gap_val:.2f} 分
+                    {idx_score:.2f} 分
                 </td>
                 <td style="padding: 12px 14px; text-align: center; color: #475569; font-weight: 600;">
-                    {periods} 季
+                    {n_f} 只 / {n_fq} 季
                 </td>
                 <td style="padding: 12px 14px; font-size: 13.5px; color: #1e293b;">
                     {case_desc}
@@ -196,9 +207,9 @@ class SayDoLeaderboardRenderer:
         return rows_html
 
     def generate_leaderboard_html(self) -> str:
-        df_rank = self._summarize_fund_rankings()
+        df_rank = self._summarize_manager_rankings()
         if df_rank.empty:
-            print("⚠️ 暂无足够数据生成排行榜。")
+            print("⚠️ 暂无足够数据生成基金经理排行榜。")
             return ""
 
         top_black = df_rank.head(15)
@@ -211,12 +222,13 @@ class SayDoLeaderboardRenderer:
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Say-Do Gap 全市场基金经理言行一致性排行榜 (v2.5)</title>
+<title>Say-Do Gap 公募基金经理个人“言行一致性”红黑榜 (v2.6)</title>
 <style>
   body {{ font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 28px; }}
   .container {{ max-width: 1180px; margin: 0 auto; background: #ffffff; padding: 36px 44px; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); }}
   h1 {{ font-size: 23px; margin: 0 0 6px 0; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; }}
-  .sub {{ color: #64748b; font-size: 14px; margin-bottom: 28px; }}
+  .sub {{ color: #64748b; font-size: 14px; margin-bottom: 18px; }}
+  .formula-card {{ background:#f1f5f9; border-left:4px solid #1e3a8a; padding:12px 18px; margin-bottom:24px; border-radius:4px; font-size:13.5px; color:#334155; line-height:1.65; }}
   .section-box {{ margin-bottom: 36px; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; }}
   .section-header-red {{ background: #fef2f2; border-bottom: 1px solid #fecaca; padding: 16px 20px; }}
   .section-header-green {{ background: #ecfdf5; border-bottom: 1px solid #a7f3d0; padding: 16px 20px; }}
@@ -226,26 +238,27 @@ class SayDoLeaderboardRenderer:
 </head>
 <body>
 <div class="container">
-  <h1>🏆 公募基金经理“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.5）</h1>
-  <div class="sub">基于大模型语义结构化提取与持仓权重剥离被动漂移算法 · 已覆盖 {len(df_rank):,} 只连续披露主动权益基金</div>
-  <div style="background:#f1f5f9; border-left:4px solid #1e3a8a; padding:12px 18px; margin-bottom:24px; border-radius:4px; font-size:13.5px; color:#334155; line-height:1.6;">
-    <b>📐 指标定义与满分说明（0–100 分制）：</b>
-    先对单行业前瞻情绪与下期实际主动调仓做截面 Z-score 标准化，计算行业背离度 <code>Gap<sub>i,j,t</sub> = |Z(Say_Forward<sub>i,j,t-1</sub>) - Z(Active_Do<sub>i,j,t</sub>)|</code>；再按基金重仓权重加权汇总得到原始背离度，最后通过单调保序映射 <code>Index = 100 × tanh(Weighted_Gap / 2)</code> 转化为 <b>0–100 分（理论满分 100 分，分数越高代表“唱多出货/言行背离”越严重，越接近 0 代表知行合一）</b>。
+  <h1>🏆 公募基金经理个人“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.6）</h1>
+  <div class="sub">严格按【报告截止日当期真实在任基金经理】精确归因聚合 · 已覆盖 {len(df_rank):,} 位连续管理主动权益基金经理</div>
+
+  <div class="formula-card">
+    <b>📐 任期精确归因与百分制定义（0–100 分制）：</b>
+    先将每只基金每期报告的行业背离度 <code>Gap<sub>i,j,t</sub> = |Z(Say_Forward<sub>i,j,t-1</sub>) - Z(Active_Do<sub>i,j,t</sub>)|</code> 严格匹配至<b>该报告期真实在任的基金经理名下</b>（杜绝前后任错配），按该基金经理名下全部产品重仓权重加权汇总后，通过单调保序映射 <code>Index = 100 × tanh(Weighted_Gap / 2)</code> 转化为 <b>0–100 分（理论满分 100 分，分数越高代表个人“唱多出货/战略隐蔽”特征越显著，越接近 0 代表知行合一）</b>。
   </div>
 
   <div class="section-box">
     <div class="section-header-red">
-      <h2 style="margin:0; font-size:18px; color:#b91c1c;">🔥 言行背离黑榜 TOP 15（战略性隐蔽 / 唱多出货最显著）</h2>
-      <p style="margin:4px 0 0 0; font-size:13px; color:#7f1d1d;">按重仓加权事前承诺背离度降序排列，数值越高代表公开展望与下期实际主动调仓反差越大</p>
+      <h2 style="margin:0; font-size:18px; color:#b91c1c;">🔥 基金经理言行背离黑榜 TOP 15（个人任期内战略性隐蔽 / 唱多出货最显著）</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#7f1d1d;">按基金经理个人真实管理任期内的重仓加权背离指数降序排列</p>
     </div>
     <table>
       <thead>
         <tr>
           <th style="width:90px; text-align:center;">排名</th>
-          <th style="width:270px;">基金代码 / 简称 / 经理</th>
+          <th style="width:230px;">基金经理 / 所属公司</th>
           <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
-          <th style="width:90px; text-align:center;">观测跨度</th>
-          <th>典型战略背离切片（上期展望 vs 本期主动调仓）</th>
+          <th style="width:120px; text-align:center;">在管规模(产品/季)</th>
+          <th>个人真实任期内最典型战略背离切片</th>
         </tr>
       </thead>
       <tbody>{black_rows}</tbody>
@@ -254,17 +267,17 @@ class SayDoLeaderboardRenderer:
 
   <div class="section-box">
     <div class="section-header-green">
-      <h2 style="margin:0; font-size:18px; color:#047857;">💎 知行合一红榜 TOP 15（言行高度一致典范）</h2>
-      <p style="margin:4px 0 0 0; font-size:13px; color:#065f46;">按重仓加权事前承诺背离度升序排列，公开展望与实际调仓方向高度契合</p>
+      <h2 style="margin:0; font-size:18px; color:#047857;">💎 基金经理知行合一红榜 TOP 15（个人任期内言行高度一致典范）</h2>
+      <p style="margin:4px 0 0 0; font-size:13px; color:#065f46;">按基金经理个人真实管理任期内的重仓加权背离指数升序排列</p>
     </div>
     <table>
       <thead>
         <tr>
           <th style="width:90px; text-align:center;">排名</th>
-          <th style="width:270px;">基金代码 / 简称 / 经理</th>
+          <th style="width:230px;">基金经理 / 所属公司</th>
           <th style="width:140px; text-align:center;">言行背离指数 (0-100)</th>
-          <th style="width:90px; text-align:center;">观测跨度</th>
-          <th>长期配置特征摘要</th>
+          <th style="width:120px; text-align:center;">在管规模(产品/季)</th>
+          <th>个人长期配置特征摘要</th>
         </tr>
       </thead>
       <tbody>{red_rows}</tbody>
@@ -276,9 +289,8 @@ class SayDoLeaderboardRenderer:
 """
         with open(self.output_html, "w", encoding="utf-8") as f:
             f.write(html)
-        print(f"🎉 独立基金经理红黑榜网页已生成 -> {self.output_html}")
+        print(f"🎉 基金经理个人真实任期红黑榜网页已生成 -> {self.output_html}")
         return self.output_html
-
 
 if __name__ == "__main__":
     SayDoLeaderboardRenderer().generate_leaderboard_html()
