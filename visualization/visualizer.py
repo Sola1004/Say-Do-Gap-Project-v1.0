@@ -11,7 +11,7 @@ if project_root not in sys.path:
 
 class SayDoLeaderboardRenderer:
     """
-    v2.7 公募基金经理个人“言行一致性”全市场红黑榜生成器（百分制言行一致分数版：分数越高越知行合一）：
+    v2.6 公募基金经理个人“言行一致性”全市场红黑榜生成器（百分制言行一致分数版：分数越高越知行合一）：
     1. 将每只基金每一期的 Say-Do Gap 精确匹配到【报告截止日 EndDate 当期真实在任的基金经理】
        （严格校验 ServiceStartDate <= EndDate <= ServiceEndDate），绝不让现任经理为前任背锅；
     2. 按【基金经理个人】维度聚合其职业生涯管理过的所有基金、所有任期内的重仓加权背离度，并映射为 0–100 分【言行一致分】；
@@ -229,8 +229,32 @@ class SayDoLeaderboardRenderer:
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<title>Say-Do Gap 公募基金经理个人“言行一致性”全市场红黑榜 (v2.7)</title>
+<title>Say-Do Gap 公募基金经理个人“言行一致性”全市场红黑榜 (v2.6)</title>
 <style>
+        @media print {{
+            @page {{
+                size: A4 landscape;
+                margin: 8mm;
+            }}
+            body {{
+                background: #ffffff;
+                padding: 0;
+            }}
+            .container {{
+                max-width: 100%;
+                box-shadow: none;
+                padding: 12px 16px;
+            }}
+            .section-box {{
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }}
+            tr {{
+                break-inside: avoid;
+                page-break-inside: avoid;
+            }}
+        }}
+
   body {{ font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f8fafc; color: #0f172a; margin: 0; padding: 28px; }}
   .container {{ max-width: 1180px; margin: 0 auto; background: #ffffff; padding: 36px 44px; border-radius: 10px; box-shadow: 0 4px 18px rgba(0,0,0,0.06); }}
   h1 {{ font-size: 23px; margin: 0 0 6px 0; border-bottom: 2px solid #1e3a8a; padding-bottom: 12px; }}
@@ -251,7 +275,7 @@ class SayDoLeaderboardRenderer:
 </head>
 <body>
 <div class="container">
-  <h1>🏆 公募基金经理个人“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.7）</h1>
+  <h1>🏆 公募基金经理个人“言行一致性”全市场红黑榜（申万2021一级行业口径 · v2.6）</h1>
   <div class="sub">严格按【报告截止日当期真实在任基金经理】精确归因聚合（筛选累计管理 ≥ 4 个基金-季度样本）</div>
 
   <div class="kpi-grid">
